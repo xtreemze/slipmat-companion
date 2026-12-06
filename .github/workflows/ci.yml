@@ -61,7 +61,7 @@ jobs:
           node-version: "24"
 
       - name: Test migration error projection
-        run: node --test scripts/tests/migration_error_code.test.mjs scripts/tests/conflict_recovery_ui.test.mjs
+        run: node --test scripts/tests/migration_error_code.test.mjs scripts/tests/conflict_recovery_ui.test.mjs scripts/tests/vfs_setup_ui.test.mjs
 
       - name: Build companion site
         run: |
