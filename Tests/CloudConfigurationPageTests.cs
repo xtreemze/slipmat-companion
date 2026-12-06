@@ -77,7 +77,9 @@ public class CloudConfigurationPageTests
         using var reader = new StreamReader(stream!);
         var html = reader.ReadToEnd();
 
-        Assert.Contains("VFS setup and migration model", html);
+        Assert.Contains("Create a Jellyfin library from cloud files", html);
+        Assert.Contains("Move an existing Jellyfin library to the cloud", html);
+        Assert.Contains("Scanning, cache, artwork and verification", html);
         Assert.Contains("Automatic Audio Gateway tasks are payload-safe", html);
         Assert.Contains("does not queue a Jellyfin catalog scan", html);
         Assert.Contains("this adapter does not filter those probes by VFS cache residency", html);

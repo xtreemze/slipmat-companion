@@ -310,6 +310,30 @@
                             Checking server-side rclone access…
                         </div>
 
+                        <div class="verticalSection ag-subsection">
+                            <h4 class="sectionTitle">Set up cloud storage for a library</h4>
+                            <div class="ag-actions">
+                                <button id="CloudNewLibrarySetupButton" is="emby-button" type="button"
+                                        class="raised emby-button" aria-describedby="CloudNewLibrarySetupHelp">
+                                    <span>Create a Jellyfin library from cloud files</span>
+                                </button>
+                            </div>
+                            <p id="CloudNewLibrarySetupHelp" class="fieldDescription">
+                                Choose the folder containing your media, enable its projection, save, then mount it.
+                                Run a Jellyfin library scan once the mount and library are ready.
+                            </p>
+                            <div class="ag-actions">
+                                <button id="CloudExistingLibrarySetupButton" is="emby-button" type="button"
+                                        class="raised emby-button" aria-describedby="CloudExistingLibrarySetupHelp">
+                                    <span>Move an existing Jellyfin library to the cloud</span>
+                                </button>
+                            </div>
+                            <p id="CloudExistingLibrarySetupHelp" class="fieldDescription">
+                                Choose the existing library and an empty cloud destination.
+                                Companion copies and verifies its files before a separate cutover.
+                            </p>
+                        </div>
+
                         <div class="verticalSection ag-subsection" role="region" aria-labelledby="CloudPreflightTitle">
                             <h4 id="CloudPreflightTitle" class="sectionTitle">Setup readiness</h4>
                             <div class="fieldDescription">
@@ -333,13 +357,13 @@
                             </div>
                         </div>
 
-                        <details open class="ag-details">
-                            <summary>VFS setup and migration model</summary>
+                        <details class="ag-details">
+                            <summary>Scanning, cache, artwork and verification</summary>
                             <div class="fieldDescription ag-details-body">
                                 <ol>
                                     <li>Install rclone on the Jellyfin host and configure/authenticate each provider remote outside this plugin.</li>
                                     <li>Create one VFS library profile below for each Jellyfin library you want backed by cloud storage.</li>
-                                    <li>Choose or create a remote folder, set the Jellyfin library name/type, save, then mount/refresh that profile.</li>
+                                    <li>For a new library, choose a remote folder, set the Jellyfin library name and type, enable the projection, save, then mount it.</li>
                                     <li>The cloud object is authoritative. The local VFS cache contains only recently read media and can be evicted without deleting the cloud file.</li>
                                 </ol>
                                 <p>
@@ -460,6 +484,7 @@
                                 <button id="CloudUseFolderButton"
                                         is="emby-button"
                                         type="button"
+                                        disabled
                                         class="raised emby-button">
                                     <span>Use this folder</span>
                                 </button>
@@ -633,6 +658,9 @@
                         </div>
 
                         <div class="ag-actions">
+                            <button id="CloudSaveSettingsButton" is="emby-button" type="submit" class="raised emby-button">
+                                <span>Save settings</span>
+                            </button>
                             <button id="CloudReconcileButton"
                                     is="emby-button"
                                     type="button"
@@ -662,7 +690,14 @@
                         </div>
 
                         <div class="verticalSection ag-subsection">
-                            <h4 class="sectionTitle">Library migration</h4>
+                            <h4 id="CloudMigrationTitle" class="sectionTitle" tabindex="-1">Library migration</h4>
+                            <p class="fieldDescription">
+                                Before copying, check server readiness and allow space for the cache.
+                                Offline cutover also requires a source filesystem that supports atomic
+                                renames without replacement. NTFS-3G failed this check in testing.
+                                Keep the local files available for rollback and budget for full-library
+                                verification reads from the cloud.
+                            </p>
                             <div class="fieldDescription">
                                 Migration is staged. Prepare performs additive copy and exact verification only.
                                 Cutover is a separate action. For local → VFS, the original local directory is retained
@@ -833,6 +868,9 @@
             var IptvOrgPageSize = 50;
             var CloudBrowserCurrentPath = '';
             var CloudBrowserCurrentRemote = '';
+            var CloudBrowserRequest = 0;
+            var CloudBrowserListing = null;
+            var CloudMigrationCandidatesRequest = 0;
             var CloudLibraryProfiles = [];
             var CloudActiveProfileId = '';
             var CloudPersistedProfileIds = new Set();
@@ -1142,6 +1180,7 @@
             }
 
             function applyCloudProfileToForm(profile) {
+                clearCloudBrowserListing();
                 document.querySelector('#CloudProjectionEnabled').checked = profile.Enabled === true;
                 document.querySelector('#CloudRemotePath').value = profile.RemotePath || '';
                 document.querySelector('#CloudProjectionPath').value = profile.ProjectionPath || '';
@@ -1341,17 +1380,20 @@
 
             async function loadCloudRemotes(preferredRemote) {
                 const status = document.querySelector('#CloudBrowserStatus');
+                const profileId = CloudActiveProfileId;
                 status.textContent = 'Reading configured rclone remotes…';
                 try {
                     const response = await ApiClient.getJSON(
                         ApiClient.getUrl('Plugins/AudioGateway/cloud/rclone/remotes')
                     );
+                    if (profileId !== CloudActiveProfileId) return null;
                     const remotes = renderCloudRemotes(response, preferredRemote);
                     status.textContent = remotes.length === 0
                         ? 'No rclone remotes are visible to Jellyfin. Configure one on the server first.'
                         : String(remotes.length) + ' configured rclone remote' + (remotes.length === 1 ? '' : 's') + ' available.';
                     return response;
                 } catch {
+                    if (profileId !== CloudActiveProfileId) return null;
                     renderCloudRemotes({ remotes: [] }, '');
                     status.textContent = 'Unable to read rclone remotes from the Jellyfin service context.';
                     return null;
@@ -1628,7 +1670,18 @@
                 }
             }
 
+            function clearCloudBrowserListing() {
+                CloudBrowserRequest++;
+                CloudBrowserListing = null;
+                document.querySelector('#CloudUseFolderButton').disabled = true;
+                document.querySelector('#CloudBrowserEntries').replaceChildren();
+            }
+
             async function browseCloud(remote, path) {
+                clearCloudBrowserListing();
+                const request = CloudBrowserRequest;
+                const profileId = CloudActiveProfileId;
+                const isCurrent = () => CloudBrowserRequest === request && CloudActiveProfileId === profileId;
                 const status = document.querySelector('#CloudBrowserStatus');
                 const selectedRemote = String(remote || document.querySelector('#CloudRemoteName').value || '').trim();
                 if (!selectedRemote) {
@@ -1648,8 +1701,10 @@
                         })
                     );
 
+                    if (!isCurrent()) return null;
                     CloudBrowserCurrentRemote = response.remote;
                     CloudBrowserCurrentPath = normalizeCloudPath(response.path);
+                    CloudBrowserListing = { profileId: profileId, remote: response.remote, path: CloudBrowserCurrentPath };
                     document.querySelector('#CloudRemoteName').value = CloudBrowserCurrentRemote;
                     document.querySelector('#CloudBrowserPath').value = CloudBrowserCurrentPath;
                     document.querySelector('#CloudBrowserUpButton').disabled =
@@ -1662,7 +1717,9 @@
                         : 'Folder loaded. Open a folder or choose Use this folder.';
                     return response;
                 } catch {
+                    if (!isCurrent()) return null;
                     const cloudStatus = await loadCloudStatus();
+                    if (!isCurrent()) return null;
                     if (cloudStatus && cloudStatus.code === 'remote-authentication-required') {
                         const remote = cloudStatus.selectedRemote || selectedRemote;
                         status.textContent =
@@ -1673,6 +1730,26 @@
                     }
                     return null;
                 }
+            }
+
+            function currentCloudBrowserListing() {
+                const listing = CloudBrowserListing;
+                return listing && listing.profileId === CloudActiveProfileId &&
+                    listing.remote === document.querySelector('#CloudRemoteName').value &&
+                    listing.path === normalizeCloudPath(document.querySelector('#CloudBrowserPath').value)
+                    ? listing : null;
+            }
+
+            function useCloudFolder() {
+                const listing = currentCloudBrowserListing();
+                if (!listing) return;
+                document.querySelector('#CloudRemotePath').value = listing.path;
+                const enabled = document.querySelector('#CloudProjectionEnabled').checked;
+                document.querySelector('#CloudBrowserStatus').textContent =
+                    'Selected ' + listing.remote + ':' + (listing.path || '/') + '. ' +
+                    (enabled ? 'Save settings, then mount the cloud library.'
+                        : 'Save settings. For migration, keep the profile disabled and select the existing library below. ' +
+                          'For a new library, enable its projection before saving and mounting.');
             }
 
             async function createCloudFolder() {
@@ -1690,7 +1767,15 @@
                     return;
                 }
 
-                const path = joinCloudPath(CloudBrowserCurrentPath, name);
+                const listing = currentCloudBrowserListing();
+                if (!listing) {
+                    status.textContent = 'Open the parent folder before creating a folder.';
+                    return;
+                }
+                const path = joinCloudPath(listing.path, name);
+                const button = document.querySelector('#CloudCreateFolderButton');
+                if (button.disabled) return;
+                button.disabled = true;
                 status.textContent = 'Creating ' + remote + ':' + path + '…';
 
                 try {
@@ -1701,17 +1786,22 @@
                         data: JSON.stringify({ remote: remote, path: path }),
                         url: ApiClient.getUrl('Plugins/AudioGateway/cloud/rclone/mkdir')
                     });
-                    document.querySelector('#CloudNewFolderName').value = '';
-                    await browseCloud(remote, CloudBrowserCurrentPath);
-                    status.textContent = 'Folder created.';
+                    if (currentCloudBrowserListing() === listing) {
+                        document.querySelector('#CloudNewFolderName').value = '';
+                        await browseCloud(remote, path);
+                    }
                 } catch {
+                    if (currentCloudBrowserListing() !== listing) return;
                     const cloudStatus = await loadCloudStatus();
+                    if (currentCloudBrowserListing() !== listing) return;
                     if (cloudStatus && cloudStatus.code === 'remote-authentication-required') {
                         status.textContent =
                             'Cloud authentication expired. Reconnect the selected rclone remote on the server before creating folders.';
                     } else {
                         status.textContent = 'Unable to create the remote folder.';
                     }
+                } finally {
+                    button.disabled = false;
                 }
             }
 
@@ -1824,15 +1914,22 @@
 
             async function loadMigrationCandidates() {
                 const container = document.querySelector('#CloudMigrationCandidates');
+                const request = ++CloudMigrationCandidatesRequest;
+                const direction = migrationDirection();
                 container.replaceChildren();
                 try {
                     const candidates = await ApiClient.getJSON(
                         ApiClient.getUrl('Plugins/AudioGateway/cloud/migrations/candidates', {
-                            direction: migrationDirection(),
+                            direction: direction,
                             _: Date.now()
                         })
                     );
-                    (Array.isArray(candidates) ? candidates : []).forEach(function(candidate) {
+                    if (request !== CloudMigrationCandidatesRequest) return;
+                    if (!Array.isArray(candidates) || candidates.length === 0) {
+                        container.textContent = 'No libraries match this migration direction.';
+                        return;
+                    }
+                    candidates.forEach(function(candidate) {
                         const row = document.createElement('div');
                         row.setAttribute('role', 'listitem');
                         row.className = 'ag-result-row';
@@ -1854,7 +1951,7 @@
                         row.appendChild(guidance);
 
                         if (!candidate.eligible &&
-                            migrationDirection() === 'local-to-vfs' &&
+                            direction === 'local-to-vfs' &&
                             ['matching-vfs-profile-required',
                              'profile-must-be-disabled-before-migration',
                              'profile-remote-required'].includes(candidate.code)) {
@@ -1869,24 +1966,20 @@
                         }
 
                         if (candidate.eligible && candidate.profileId) {
-                            const button = document.createElement('button');
-                            button.type = 'button';
-                            button.setAttribute('is', 'emby-button');
-                            button.className = 'raised emby-button';
-                            button.textContent = 'Prepare migration';
-                            button.classList.add('ag-action-inline');
-                            button.addEventListener('click', function() {
-                                startMigration(candidate);
+                            const button = migrationActionButton('Prepare migration', function() {
+                                return startMigration(candidate, direction, request);
                             });
+                            button.classList.add('ag-action-inline');
                             row.appendChild(button);
                         }
 
                         container.appendChild(row);
                     });
                 } catch {
+                    if (request !== CloudMigrationCandidatesRequest) return;
                     const error = document.createElement('div');
                     error.className = 'fieldDescription';
-                    error.textContent = 'Unable to inspect Jellyfin migration candidates.';
+                    error.textContent = 'Unable to inspect Jellyfin libraries. Use Refresh migration status to try again.';
                     container.appendChild(error);
                 }
             }
@@ -1971,6 +2064,33 @@
                     '. Refresh to see current progress.';
             }
 
+            function migrationFailureGuidance(code) {
+                switch (code) {
+                    case 'remote-authentication-required':
+                        return 'Reconnect the rclone remote as the Jellyfin service account, then refresh this job and use its available recovery action.';
+                    case 'migration-destination-not-empty':
+                        return 'For a new migration, save an empty destination folder. For an interrupted migration, open its existing job to see recovery options.';
+                    case 'migration-source-changed':
+                    case 'conflict-local-source-changed':
+                        return 'The local library changed during verification. Check for scans or metadata writers, then review the recovery options on this job.';
+                    case 'conflict-path-collision':
+                    case 'conflict-remote-path-collision':
+                    case 'conflict-provider-alias-unsupported':
+                        return 'Some paths resolve to the same cloud name. Compare the affected names and preserve both versions before retrying.';
+                    case 'conflict-local-type-unverified':
+                    case 'conflict-remote-type-unverified':
+                        return 'Companion could not verify an artwork or metadata file. Review the recovery diagnostics and preserve the original before repairing it.';
+                    case 'conflict-cache-space-insufficient':
+                        return 'Check free space on the Companion data volume. Recovery needs space for the full verification cache plus a 512 MiB reserve.';
+                    case 'conflict-cache-budget-exceeded':
+                        return 'The conflict data exceeds the recovery cache limit. Review the differences and destination before starting another attempt.';
+                    case 'maintenance-offline-runner-required':
+                        return 'Complete cutover with the offline maintenance runner. Review host readiness and schedule a Jellyfin maintenance window.';
+                    default:
+                        return '';
+                }
+            }
+
             function renderMigrationJobs(response) {
                 const container = document.querySelector('#CloudMigrationJobs');
                 container.replaceChildren();
@@ -1998,6 +2118,13 @@
                     status.textContent = job.phase + ' · ' + job.code +
                         ' · ' + job.remoteName + ':' + (job.remotePath || '/');
                     row.appendChild(status);
+                    const failureGuidance = migrationFailureGuidance(job.code);
+                    if (failureGuidance) {
+                        const nextStep = document.createElement('div');
+                        nextStep.className = 'fieldDescription';
+                        nextStep.textContent = failureGuidance;
+                        row.appendChild(nextStep);
+                    }
 
                     const observation = document.createElement('div');
                     observation.className = 'fieldDescription';
@@ -2174,12 +2301,13 @@
                         actions.appendChild(recovery);
                     }
 
-                    if (job.phase === 'ready-for-cutover' && !job.conflictRecovery) {
+                    const requiresOfflineCutover = job.conflictRecovery || job.maintenanceAdmission || job.maintenance;
+                    if (job.phase === 'ready-for-cutover' && !requiresOfflineCutover) {
                         actions.appendChild(migrationActionButton('Cut over', function() {
                             return transitionMigration(job.id, 'cutover');
                         }));
                     }
-                    if (job.phase === 'ready-for-cutover' && job.conflictRecovery) {
+                    if (job.phase === 'ready-for-cutover' && requiresOfflineCutover) {
                         const offline = document.createElement('div');
                         offline.className = 'fieldDescription';
                         offline.textContent = 'Content verification passed. Use the reviewed offline maintenance procedure for cutover; the local library remains authoritative.';
@@ -2248,22 +2376,26 @@
                     'Migration state refreshed. Transfers may continue in the background; refresh to see current phase.';
             }
 
-            async function startMigration(candidate) {
+            async function startMigration(candidate, direction, request) {
+                const isCurrent = () => request === CloudMigrationCandidatesRequest && direction === migrationDirection();
+                if (!isCurrent()) return;
                 const status = document.querySelector('#CloudMigrationStatus');
                 status.textContent = 'Checking migration destination for ' + candidate.libraryName + '…';
                 try {
-                    if (migrationDirection() === 'local-to-vfs') {
+                    if (direction === 'local-to-vfs') {
                         // Read the saved server configuration, not potentially unsaved form values.
                         const config = await ApiClient.getPluginConfiguration(
                             AudioGatewayConfig.pluginUniqueId);
+                        if (!isCurrent()) return;
                         const profiles = Array.isArray(config.CloudLibraries) && config.CloudLibraries.length
                             ? config.CloudLibraries
                             : [legacyCloudProfile(config)];
                         const profile = profiles.find(function(item) {
                             return String(item.Id || item.id || '') === candidate.profileId;
                         });
-                        const remote = profile && String(profile.RemoteName || profile.remoteName || '').trim();
-                        const remotePath = profile && String(profile.RemotePath || profile.remotePath || '').trim();
+                        const remote = profile && String(profile.RemoteName || profile.remoteName || '').trim().replace(/:+$/, '');
+                        const remotePath = profile && normalizeCloudPath(profile.RemotePath || profile.remotePath)
+                            .split('/').map(segment => segment.trim()).filter(Boolean).join('/');
                         if (!remote) {
                             status.textContent =
                                 'Choose an rclone remote and a NEW EMPTY destination folder; Save settings before preparing.';
@@ -2275,7 +2407,13 @@
                                 path: remotePath || undefined
                             })
                         );
-                        const entries = Array.isArray(listing.entries) ? listing.entries : [];
+                        if (!isCurrent()) return;
+                        if (!listing || listing.remote !== remote || listing.path !== remotePath ||
+                            !Array.isArray(listing.entries) || typeof listing.truncated !== 'boolean') {
+                            status.textContent = 'Unable to confirm the destination is empty. Browse the saved folder and try again.';
+                            return;
+                        }
+                        const entries = listing.entries;
                         if (listing.truncated || entries.length > 0) {
                             const first = entries.length ? ' First existing item: ' + entries[0].name + '.' : '';
                             status.textContent = 'Migration destination is NOT EMPTY: ' +
@@ -2284,8 +2422,9 @@
                             return;
                         }
                     }
-                    status.textContent =
-                        'Destination confirmed empty; queuing additive copy and exact verification…';
+                    status.textContent = direction === 'local-to-vfs'
+                        ? 'Destination confirmed empty. Queuing copy and content verification…'
+                        : 'Queuing copy to local storage and content verification…';
                     await ApiClient.ajax({
                         type: 'POST',
                         contentType: 'application/json',
@@ -2293,7 +2432,7 @@
                         data: JSON.stringify({
                             profileId: candidate.profileId,
                             libraryName: candidate.libraryName,
-                            direction: migrationDirection()
+                            direction: direction
                         }),
                         url: ApiClient.getUrl('Plugins/AudioGateway/cloud/migrations')
                     });
@@ -2302,8 +2441,9 @@
                     await refreshMigrations();
                 } catch (error) {
                     const code = await migrationErrorCode(error);
+                    if (!isCurrent()) return;
                     status.textContent = code
-                        ? 'Migration not accepted: ' + code + '. Local and cloud media remain unchanged.'
+                        ? migrationFailureGuidance(code) || 'Migration not accepted: ' + code + '.'
                         : 'Unable to start migration; inspect eligibility, cloud permissions and destination state.';
                 }
             }
@@ -2409,8 +2549,9 @@
                     await refreshMigrations();
                 } catch (error) {
                     const code = await migrationErrorCode(error);
+                    const guidance = migrationFailureGuidance(code);
                     status.textContent = 'Migration ' + action + ' was not accepted: ' +
-                        (code || 'inspect current phase and connection') + '. Source and partial cloud copy are retained.';
+                        (code || 'inspect current phase and connection') + '.' + (guidance ? ' ' + guidance : '');
                 }
             }
 
@@ -2494,20 +2635,36 @@
                     loadAnalysisArtifactRetention();
                 });
 
+            async function addCloudLibraryProfile(createJellyfinLibrary) {
+                captureCloudProfileFromForm();
+                const profile = normalizeCloudProfile(createJellyfinLibrary
+                    ? { Enabled: false, AutoCreateLibrary: true }
+                    : {}, newCloudProfileId());
+                profile.LibraryName = 'Cloud Media ' + String(CloudLibraryProfiles.length + 1);
+                CloudLibraryProfiles.push(profile);
+                CloudActiveProfileId = profile.Id;
+                renderCloudProfileSelect();
+                applyCloudProfileToForm(profile);
+                document.querySelector('#CloudStatus').textContent =
+                    'Draft profile created. Choose a cloud folder and save before mounting.';
+                document.querySelector('#CloudResolvedProjectionPath').textContent = '';
+                if (createJellyfinLibrary) document.querySelector('#CloudRemoteName').focus();
+                const remotes = await loadCloudRemotes('');
+                if (remotes && CloudActiveProfileId === profile.Id) {
+                    const remote = document.querySelector('#CloudRemoteName').value;
+                    if (remote) await browseCloud(remote, '');
+                }
+            }
+
             document.querySelector('#CloudAddLibraryButton')
+                .addEventListener('click', function() { addCloudLibraryProfile(false); });
+            document.querySelector('#CloudNewLibrarySetupButton')
+                .addEventListener('click', function() { addCloudLibraryProfile(true); });
+            document.querySelector('#CloudExistingLibrarySetupButton')
                 .addEventListener('click', function() {
-                    captureCloudProfileFromForm();
-                    const profile = normalizeCloudProfile({}, newCloudProfileId());
-                    profile.LibraryName = 'Cloud Media ' + String(CloudLibraryProfiles.length + 1);
-                    CloudLibraryProfiles.push(profile);
-                    CloudActiveProfileId = profile.Id;
-                    renderCloudProfileSelect();
-                    applyCloudProfileToForm(profile);
-                    loadCloudRemotes('').then(function() {
-                        document.querySelector('#CloudStatus').textContent =
-                            'New VFS profile created. Choose a remote folder and save before mounting.';
-                        document.querySelector('#CloudResolvedProjectionPath').textContent = '';
-                    });
+                    document.querySelector('#CloudMigrationDirection').value = 'local-to-vfs';
+                    document.querySelector('#CloudMigrationTitle').focus();
+                    refreshMigrations();
                 });
 
             document.querySelector('#CloudRemoveLibraryButton')
@@ -2581,6 +2738,7 @@
 
             document.querySelector('#CloudRemoteName')
                 .addEventListener('change', function(e) {
+                    clearCloudBrowserListing();
                     CloudBrowserCurrentRemote = e.currentTarget.value;
                     CloudBrowserCurrentPath = '';
                     document.querySelector('#CloudBrowserPath').value = '';
@@ -2619,18 +2777,8 @@
                         parentCloudPath(CloudBrowserCurrentPath));
                 });
 
-            document.querySelector('#CloudUseFolderButton')
-                .addEventListener('click', function() {
-                    const remote = document.querySelector('#CloudRemoteName').value;
-                    if (!remote) {
-                        return;
-                    }
-                    document.querySelector('#CloudRemotePath').value = CloudBrowserCurrentPath;
-                    document.querySelector('#CloudProjectionEnabled').checked = true;
-                    document.querySelector('#CloudBrowserStatus').textContent =
-                        'Selected ' + remote + ':' + (CloudBrowserCurrentPath || '/') +
-                        '. Save settings, then mount / refresh the cloud library.';
-                });
+            document.querySelector('#CloudUseFolderButton').addEventListener('click', useCloudFolder);
+            document.querySelector('#CloudBrowserPath').addEventListener('input', clearCloudBrowserListing);
 
             document.querySelector('#CloudCreateFolderButton')
                 .addEventListener('click', function() {
@@ -2762,6 +2910,7 @@
 
             document.querySelector('#AudioGatewayConfigForm')
                 .addEventListener('submit', function(e) {
+                    const refreshCloudSetup = e.submitter && e.submitter.id === 'CloudSaveSettingsButton';
                     Dashboard.showLoadingMsg();
                     ApiClient.getPluginConfiguration(AudioGatewayConfig.pluginUniqueId)
                         .then(function(config) {
@@ -2829,6 +2978,7 @@
                                 loadAudioGatewayStatus(),
                                 loadAnalysisArtifactRetention(),
                                 loadCloudStatus(),
+                                refreshCloudSetup ? refreshMigrations() : null,
                                 browseIptvOrg(false)
                             ]);
                         })
