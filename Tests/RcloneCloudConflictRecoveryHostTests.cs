@@ -168,8 +168,52 @@ public sealed class RcloneCloudConflictRecoveryHostTests
         Assert.False(File.Exists(fixture.InventoryPath));
     }
 
-    [Fact]
-    public async Task CaptureRejectsTruncatedListing()
+    [Theory]
+    [InlineData(5, false)]
+    [InlineData(null, true)]
+    public async Task CaptureRetriesOrdinaryDirectoryListingOnce(int? exitCode, bool timedOut)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var fixture = new Fixture();
+        var audio = "same audio"u8.ToArray();
+        await File.WriteAllBytesAsync(Path.Combine(fixture.Source, "track.flac"), audio);
+        var sha = Convert.ToHexStringLower(SHA256.HashData(audio));
+        var failed = false;
+        var runner = new FakeRunner(args => args[0] switch
+        {
+            "listremotes" => Success("[{\"name\":\"cloud\",\"type\":\"jottacloud\"}]"),
+            "backend" => Success("{\"Features\":{\"CaseInsensitive\":true}}"),
+            "lsjson" when !failed => TransientFailure(),
+            "lsjson" => Success("[{\"Name\":\"track.flac\",\"Path\":\"track.flac\",\"IsDir\":false,\"Size\":10}]"),
+            "hashsum" => Success(sha + "  track.flac\n"),
+            _ => throw new Xunit.Sdk.XunitException("Unexpected rclone command: " + args[0]),
+        });
+        var binding = await fixture.BindingAsync();
+        var fence = new CloudConflictRecoveryFence();
+        await using var lease = await fence.AcquireAsync(binding.JobId, CloudConflictRecoveryPlanner.BindingFingerprint(binding));
+        var inventory = await fixture.Host(runner, lease).CaptureAsync(binding, fixture.InventoryPath, default);
+        var item = Assert.Single(inventory.Entries);
+        Assert.Equal(sha, item.Remote!.Sha256);
+        var ordinary = runner.Commands.Where(args => args[0] == "lsjson"
+            && !args.Contains("--use-json-log")).ToArray();
+        Assert.Equal(2, ordinary.Length);
+        Assert.Equal(ordinary[0].ToArray(), ordinary[1].ToArray());
+        Assert.DoesNotContain(runner.Commands, args => args[0] is "copyto" or "deletefile" or "mkdir");
+
+        RcloneCommandResult TransientFailure()
+        {
+            failed = true;
+            return new(true, exitCode, "[partial", "", timedOut, false);
+        }
+    }
+
+    [Theory]
+    [InlineData(5, false, false, "", 2)]
+    [InlineData(null, true, false, "", 2)]
+    [InlineData(1, false, false, "", 1)]
+    [InlineData(5, false, false, "invalid_grant", 1)]
+    [InlineData(0, false, true, "", 1)]
+    public async Task CaptureBoundsDirectoryRetries(int? exitCode, bool timedOut, bool truncated, string stderr, int attempts)
     {
         if (!OperatingSystem.IsLinux()) return;
         using var fixture = new Fixture();
@@ -177,7 +221,7 @@ public sealed class RcloneCloudConflictRecoveryHostTests
         {
             "listremotes" => Success("[{\"name\":\"cloud\",\"type\":\"jottacloud\"}]"),
             "backend" => Success("{\"Features\":{\"CaseInsensitive\":true}}"),
-            "lsjson" => Success("[]") with { OutputTruncated = true },
+            "lsjson" => new(true, exitCode, "[]", stderr, timedOut, truncated),
             _ => throw new Xunit.Sdk.XunitException("Unexpected rclone command: " + args[0]),
         });
         var binding = await fixture.BindingAsync();
@@ -186,6 +230,7 @@ public sealed class RcloneCloudConflictRecoveryHostTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Host(runner, lease)
             .CaptureAsync(binding, fixture.InventoryPath, default));
         Assert.Equal("conflict-remote-list-failed", error.Message);
+        Assert.Equal(attempts, runner.Commands.Count(args => args[0] == "lsjson"));
         Assert.False(File.Exists(fixture.InventoryPath));
     }
 
@@ -438,6 +483,36 @@ public sealed class RcloneCloudConflictRecoveryHostTests
         var state = CloudConflictRecoveryState.Create(plan).WithStage(0, CloudConflictItemStage.MutationIntent, item.Remote.Sha256);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Host(runner, lease).ObserveAsync(plan, state, default));
         Assert.Equal(wrongArchive ? "conflict-archive-verification-failed" : "conflict-provider-probe-selfcheck-failed", error.Message);
+    }
+
+    [Fact]
+    public async Task ResumedArchiveRechecksOriginalAfterTransientArchiveListingFailure()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var fixture = new Fixture();
+        await File.WriteAllTextAsync(Path.Combine(fixture.Source, "album.nfo"), "<album><title>Local</title></album>");
+        var original = "<album><title>Remote</title></album>"u8.ToArray();
+        var runner = new FakeCloudRunner();
+        runner.Files.Add("cloud:Music/album.nfo", original);
+        var binding = await fixture.BindingAsync();
+        var fence = new CloudConflictRecoveryFence();
+        await using var lease = await fence.AcquireAsync(binding.JobId, CloudConflictRecoveryPlanner.BindingFingerprint(binding));
+        var plan = CloudConflictRecoveryPlanner.Create(binding,
+            await fixture.Host(runner, lease).CaptureAsync(binding, fixture.InventoryPath, default));
+        var item = Assert.Single(plan.Items);
+        var archive = "cloud:" + item.ArchivePath;
+        var parent = archive[..archive.LastIndexOf('/')];
+        runner.Files.Add(archive, original);
+        runner.Commands.Clear();
+        var attempts = 0;
+        runner.ProbeOverride = args => args[0] == "lsjson" && args[1] == parent
+            && ++attempts == 1 ? new(true, 5, "[partial", "", false, false) : null;
+
+        var state = CloudConflictRecoveryState.Create(plan).WithStage(0, CloudConflictItemStage.Archived, item.Remote.Sha256);
+        var observed = await fixture.Host(runner, lease).ObserveAsync(plan, state, default);
+        Assert.Equal(2, attempts);
+        Assert.Equal(item.Remote.Sha256, Assert.Single(observed.Items).ArchiveSha256);
+        Assert.DoesNotContain(runner.Commands, args => args[0] is "copyto" or "deletefile" or "mkdir");
     }
 
     [Fact]
