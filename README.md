@@ -22,6 +22,10 @@ Audio analysis is integrated into the plugin and uses the FFmpeg binary already 
 
 The plugin dashboard can optionally limit the reproducible analysis sidecar and waveform/spectral cache by total size and idle age. Both limits default to **0 (disabled)** so existing artifacts remain untouched after upgrade. The daily **Slipmat analysis artifact retention** task applies enabled limits, evicts least-recently-requested subjects first when the size cap is exceeded, and skips subjects currently being analyzed or served. It marks intentional eviction in the preserved source stamp so routine local backfill does not immediately recreate evicted artifacts; a later on-demand request can regenerate them. It does not delete source-stamp metadata, Jellyfin catalog/user data, source media, the rclone VFS cache, or the separately bounded Package Inspector material cache. Current use and policy are available from the dashboard and `GET /Plugins/AudioGateway/diagnostics/artifact-retention`.
 
+## Music Assistant plugin
+
+`providers/slipmat/` holds a separate Music Assistant `plugin` provider. It lets Slipmat play a Music Assistant library bit-perfect while Slipmat keeps its own player and queue. See [providers/slipmat/README.md](providers/slipmat/README.md). It shares the `server-extension-capabilities-v1` contract with the Jellyfin plugin and is not part of the Jellyfin package.
+
 ## Compatibility policy
 
 This repository carries no legacy plugin/API compatibility surface.
