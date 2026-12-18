@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 DEFAULT_TOKEN_TTL_SECONDS = 6 * 60 * 60  # long enough for a paused track to resume
 MAX_LIVE_TOKENS = 512
+MIN_SHORT_LEASE_SECONDS = 30
+MAX_SHORT_LEASE_SECONDS = 120
 
 
 @dataclass(frozen=True)
@@ -52,20 +54,33 @@ class SourceTokenStore:
         return len(self._grants)
 
     def mint(
-        self, provider_instance_id_or_domain: str, item_id: str, user_id: str | None
+        self,
+        provider_instance_id_or_domain: str,
+        item_id: str,
+        user_id: str | None,
+        *,
+        lease_seconds: int | None = None,
     ) -> tuple[str, SourceGrant]:
         """Mint a token for one item; sweeps expired tokens and evicts the oldest."""
         if not provider_instance_id_or_domain or not item_id:
             raise ValueError("provider and item_id are required")
+        if lease_seconds is not None and not is_short_lease(lease_seconds):
+            msg = "Invalid short source lease"
+            raise ValueError(msg)
         now = self._clock()
         self._sweep(now)
         while len(self._grants) >= self._max:
             oldest = min(self._grants, key=lambda key: self._grants[key].expires_at)
             del self._grants[oldest]
         token = self._factory()
-        grant = SourceGrant(provider_instance_id_or_domain, item_id, user_id, now + self._ttl)
+        ttl = self._ttl if lease_seconds is None else min(self._ttl, lease_seconds)
+        grant = SourceGrant(provider_instance_id_or_domain, item_id, user_id, now + ttl)
         self._grants[token] = grant
         return token, grant
+
+    def remaining_seconds(self, grant: SourceGrant) -> int:
+        """Return whole seconds of validity on the same clock used to issue the grant."""
+        return max(0, int(grant.expires_at - self._clock()))
 
     def resolve(self, token: str) -> SourceGrant | None:
         """Return the grant for a live token, or None (unknown or expired)."""
@@ -86,3 +101,12 @@ class SourceTokenStore:
     def _sweep(self, now: float) -> None:
         for key in [k for k, g in self._grants.items() if g.expires_at <= now]:
             del self._grants[key]
+
+
+def is_short_lease(value: object) -> bool:
+    """Whether an explicitly requested lease has a supported integer duration."""
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and MIN_SHORT_LEASE_SECONDS <= value <= MAX_SHORT_LEASE_SECONDS
+    )

@@ -11,20 +11,26 @@ serving a track's **original encoded bytes** to Slipmat, one track at a time.
 | Surface | Scope | What it does |
 | --- | --- | --- |
 | `slipmat/capabilities` (WebSocket command) | any signed-in user | Returns the shared `server-extension-capabilities-v1` document (`authoritative: false`). |
-| `slipmat/source/resolve` (WebSocket command) | `library_read` | Arguments `item_id` and `provider_instance_id_or_domain` (default `library`). Picks the best available provider mapping whose stream is an original, then mints a short-lived token. Returns `{available, url, expiresInSeconds, provider, providerItemId, representation, audioFormat, durationSeconds, sizeBytes}`, or `{available: false, reasons}`. |
+| `slipmat/source/resolve` (WebSocket command) | `library_read` | Arguments `item_id` and `provider_instance_id_or_domain` (default `library`). Picks the best available provider mapping whose stream is an original, then mints a source token. Optional `lease_seconds` requests a 30–120-second lease. Returns `{available, url, expiresInSeconds, provider, providerItemId, representation, audioFormat, durationSeconds, sizeBytes}`, or `{available: false, reasons}`. |
 | `GET/HEAD /slipmat/source?token=…` | token | Relays the original bytes with HTTP `Range` support and CORS headers. |
 
 Only plain HTTP and local-file streams count as originals. Encrypted, HLS, ICY, custom and
 multi-part streams are refused with a reason, so Slipmat can label a track instead of
 guessing. Music Assistant's Jellyfin provider streams Jellyfin's `?static=true` original
-file, so Jellyfin-backed tracks stay bit-perfect.
+file, so the relay can preserve the original encoded bytes. This does not certify playback output.
 
 ## Security
 
 - The token, minted behind Music Assistant's own authentication, is the only credential
-  the route accepts. It names one track and expires after 6 hours. At most 512 tokens are
-  live, and unloading the plugin revokes them all. This follows Music Assistant's own
-  `/preview` token pattern.
+  the route accepts. It names one track. Clients that see
+  `modules.shortOriginalSourceLease: true` should pass `lease_seconds` (30–120)
+  and call the authenticated resolve command again for the same library item
+  before the next request needs a fresh grant. This rechecks the item and its
+  provider mapping; the old URL is never extended. Responses are marked
+  `private, no-store`. Omitting `lease_seconds` keeps the v0 six-hour default.
+  At most 512 tokens are live. Unloading the plugin revokes them all; closing
+  a WebSocket does not revoke already issued URLs, and expiry applies to new
+  requests, not a transfer already in progress.
 - The route **proxies and never redirects**. Upstream URLs can embed provider API keys
   (the Jellyfin provider does), so they never leave the server. Only `Range` and `If-Range`
   are forwarded upstream, and only content headers come back.
