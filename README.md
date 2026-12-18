@@ -57,6 +57,11 @@ Those Atlas/provider sources remain in the repository as refactoring material, b
 
 Presence of experimental source code does not grant product authority. The capability response declares `authoritative: false`, and a Slipmat client rejects an extension that claims authority or exposes an incompatible protocol/server version.
 
+## Measure first-page library performance
+
+See [first-page catalog measurements](docs/initial-catalog-measurement.md) for a bounded,
+read-only baseline that times the stock Jellyfin query separately from optional Companion negotiation.
+
 ## Active endpoints
 
 | Method | Path | Description |
