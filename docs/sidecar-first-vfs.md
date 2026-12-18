@@ -84,3 +84,23 @@ A macOS smoke check with rclone 1.76.0 confirmed that `ls :http:` used listing
 GETs and file HEADs with no audio GET; an explicit `cat --offset 3 --count 3`
 returned the expected three bytes with one audio GET (206). This validates the
 HTTP meter's positive and negative controls, not Jellyfin's scan behavior.
+
+### Observed cold WebDAV indexing
+
+An isolated Jellyfin **12.4.0** server scanned six synthetic tracks in three albums
+via **rclone 1.75.2** on a metered loopback WebDAV origin, with `--vfs-cache-mode full`.
+Both arms used a fresh Jellyfin database, a cold VFS cache, three identical
+`album.nfo` files and three adjacent `folder.jpg` files. Internet metadata, real-time
+monitoring, LUFS, chapter and trickplay extraction were off; Audio ImageFetchers
+was empty. Measurements exclude HTTP headers.
+
+| Initial catalog pass | Original audio GETs / bytes | Sidecar GETs / bytes | Observed catalog |
+| --- | ---: | ---: | --- |
+| Allow original reads | 6 ranged / 18,019,598 | 6 ranged / 2,880 | All six exact track titles and durations; all three NFO descriptions and covers |
+| Deny original reads with HTTP 503 | 10 denied / 0 successful | 0 / 0 | Filenames only; no durations, album NFO descriptions or covers in the observed pass |
+
+The allow arm recorded 18,506 bytes of listing responses. The deny arm recorded
+seven listing PROPFIND requests and one root control GET. Sidecars did not make
+this initial scan payload-free: Jellyfin requested originals even when they were
+denied, and the resulting catalog lacked metadata. This comparison does not
+cover every refresh mode, warm cache behavior, or a different catalog projection.
