@@ -16,7 +16,7 @@ import aiohttp
 import pytest
 from aiohttp import web
 from music_assistant_models.enums import ContentType, ProviderType, StreamType
-from music_assistant_models.errors import MediaNotFoundError
+from music_assistant_models.errors import InvalidDataError, MediaNotFoundError
 from music_assistant_models.media_items.audio_format import AudioFormat
 from music_assistant_models.streamdetails import StreamDetails
 
@@ -25,6 +25,8 @@ from music_assistant.providers.slipmat import (
     SUPPORTED_FEATURES,
     SlipmatCompanionProvider,
 )
+
+from music_assistant.providers.slipmat.source_tokens import SourceTokenStore
 
 AUDIO = os.urandom(300_000)
 API_KEY = "jf-secret-api-key"
@@ -198,6 +200,49 @@ async def test_range_requests_are_relayed(plugin) -> None:
     assert response.status == 206
     assert response.headers["Content-Range"] == f"bytes 1000-1999/{len(AUDIO)}"
     assert await response.read() == AUDIO[1000:2000]
+
+
+async def test_short_source_lease_expires_and_is_resolved_again(plugin) -> None:
+    now = 100.0
+    plugin.provider._tokens = SourceTokenStore(lambda: now)
+    caps = await plugin.provider.get_capabilities()
+    assert caps["modules"]["shortOriginalSourceLease"] is True
+
+    resolve = plugin.commands["slipmat/source/resolve"]
+    first = await resolve("lib-1", lease_seconds=30)
+    assert first["expiresInSeconds"] == 30
+    async with plugin.client.get(first["url"], headers={"Range": "bytes=0-7"}) as response:
+        assert response.status == 206
+        assert response.headers["Cache-Control"] == "private, no-store"
+        assert await response.read() == AUDIO[:8]
+
+    now += 30.0
+    read_count = len(plugin.upstream.seen)
+    async with plugin.client.get(first["url"]) as response:
+        assert response.status == 404
+    assert len(plugin.upstream.seen) == read_count
+
+    refreshed = await resolve("lib-1", lease_seconds=30)
+    assert refreshed["url"] != first["url"]
+    assert refreshed["expiresInSeconds"] == 30
+    assert plugin.provider.mass.music.get_item.await_count == 2
+    async with plugin.client.get(refreshed["url"], headers={"Range": "bytes=8-15"}) as response:
+        assert response.status == 206
+        assert await response.read() == AUDIO[8:16]
+
+
+async def test_omitting_lease_preserves_legacy_expiry(plugin) -> None:
+    plugin.provider._tokens = SourceTokenStore(lambda: 100.0)
+    result = await plugin.provider.resolve_source("lib-1")
+    assert result["expiresInSeconds"] == 6 * 60 * 60
+
+
+@pytest.mark.parametrize("seconds", [0, 29, 121, True, 30.5, "30"])
+async def test_invalid_leases_do_not_resolve_or_mint_tokens(plugin, seconds) -> None:
+    with pytest.raises(InvalidDataError, match="between 30 and 120"):
+        await plugin.provider.resolve_source("lib-1", lease_seconds=seconds)
+    plugin.provider.mass.music.get_item.assert_not_awaited()
+    assert len(plugin.provider._tokens) == 0
 
 
 async def test_local_files_are_served_with_ranges(plugin) -> None:

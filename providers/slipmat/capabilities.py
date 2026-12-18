@@ -31,6 +31,7 @@ def build_capabilities(producer_version: str, *, original_source: bool) -> dict[
             "analysisArtifacts": False,
             "analysisCoverage": False,
             "originalSource": original_source,
+            "shortOriginalSourceLease": original_source,
             "transcodeSource": False,
             "playbackReporting": False,
         },
