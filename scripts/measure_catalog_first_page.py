@@ -57,6 +57,7 @@ def first_page(opener, base, token, parent, kind, limit, count):
     query = urlencode({
         "parentId": parent, "recursive": "true", "includeItemTypes": kind,
         "sortBy": "SortName", "sortOrder": "Ascending", "limit": limit,
+        **({"fields": "SortName,PrimaryImageAspectRatio"} if kind == "MusicArtist" else {}),
         "enableImages": "true", "imageTypeLimit": 1,
         "enableImageTypes": "Primary,Backdrop", "enableUserData": "false",
         "enableTotalRecordCount": str(count).lower(),
@@ -102,7 +103,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", help="HTTPS origin or HTTP loopback (including SSH tunnel)")
     parser.add_argument("parent_id", type=UUID, help="stock Jellyfin library item ID")
-    parser.add_argument("--kind", choices=("MusicAlbum", "Audio", "Movie", "Video"), default="MusicAlbum")
+    parser.add_argument("--kind", choices=("MusicAlbum", "MusicArtist", "Audio", "Movie", "Video"), default="MusicAlbum")
     parser.add_argument("--limit", type=int, choices=range(1, 101), default=30, metavar="1..100")
     parser.add_argument("--trials", type=int, choices=range(1, 11), default=4, metavar="1..10")
     parser.add_argument("--probe-companion", action="store_true", help="time the public capability request separately")
