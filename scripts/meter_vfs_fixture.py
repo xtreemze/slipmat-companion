@@ -25,9 +25,23 @@ class MeteredFixture(http.server.SimpleHTTPRequestHandler):
     _written = 0
 
     def send_head(self):
-        # SimpleHTTPRequestHandler ordinarily follows symlinks out of its root.
-        target = Path(self.translate_path(self.path)).resolve()
-        if not target.is_relative_to(Path(self.directory).resolve()):
+        # Fixtures are static, synthetic directories. Reject symlink aliases
+        # rather than permitting a different suffix to hide an audio read.
+        root = Path(self.directory).resolve()
+        target = Path(self.translate_path(self.path))
+        if not target.is_relative_to(root):
+            self.send_error(404)
+            return None
+        relative = target.relative_to(root)
+        if any(root.joinpath(*relative.parts[:index]).is_symlink()
+               for index in range(1, len(relative.parts) + 1)):
+            self.send_error(404)
+            return None
+        # The inherited directory handler can implicitly open an index file
+        # after validating the directory itself; validate those aliases too.
+        if target.is_dir() and any(
+            (target / name).is_symlink() for name in ("index.html", "index.htm")
+        ):
             self.send_error(404)
             return None
 
