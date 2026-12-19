@@ -552,8 +552,7 @@ public sealed class RcloneCloudConflictRecoveryHost : ICloudConflictRecoveryHost
             var relativeDirectory = pending.Pop();
             var remoteDirectory = JoinRemote(root, relativeDirectory);
             var spec = RcloneCliHost.BuildRemoteSpec(binding.RemoteName, remoteDirectory);
-            var result = await RunAsync(["lsjson", spec, "--no-modtime", "--no-mimetype"], ListingTimeout, cancellationToken).ConfigureAwait(false);
-            RequireSuccess(result, "conflict-remote-list-failed");
+            var result = await RunDirectoryListingAsync(spec, cancellationToken).ConfigureAwait(false);
             if (Encoding.UTF8.GetByteCount(result.StandardOutput) > MaxListingBytes) throw Invalid("conflict-remote-list-too-large");
             using var document = JsonDocument.Parse(result.StandardOutput, new JsonDocumentOptions { MaxDepth = 32 });
             if (document.RootElement.ValueKind != JsonValueKind.Array) throw Invalid("conflict-remote-list-invalid");
@@ -701,9 +700,8 @@ public sealed class RcloneCloudConflictRecoveryHost : ICloudConflictRecoveryHost
     private async Task<Dictionary<string, RemoteDirectoryEntry>> ReadRemoteDirectoryAsync(
         CloudConflictRecoveryBinding binding, string directory, CancellationToken cancellationToken)
     {
-        var listing = await RunAsync(["lsjson", RcloneCliHost.BuildRemoteSpec(binding.RemoteName, directory),
-            "--no-modtime", "--no-mimetype"], ListingTimeout, cancellationToken).ConfigureAwait(false);
-        RequireSuccess(listing, "conflict-remote-list-failed");
+        var listing = await RunDirectoryListingAsync(
+            RcloneCliHost.BuildRemoteSpec(binding.RemoteName, directory), cancellationToken).ConfigureAwait(false);
         if (Encoding.UTF8.GetByteCount(listing.StandardOutput) > MaxListingBytes)
             throw Invalid("conflict-remote-list-too-large");
         using var document = JsonDocument.Parse(listing.StandardOutput, new JsonDocumentOptions { MaxDepth = 8 });
@@ -899,6 +897,24 @@ public sealed class RcloneCloudConflictRecoveryHost : ICloudConflictRecoveryHost
     {
         var result = await RunAsync(arguments, timeout, cancellationToken).ConfigureAwait(false);
         RequireSuccess(result, "conflict-provider-operation-failed");
+    }
+
+    private async Task<RcloneCommandResult> RunDirectoryListingAsync(string spec, CancellationToken cancellationToken)
+    {
+        string[] arguments = ["lsjson", spec, "--no-modtime", "--no-mimetype"];
+        var result = await RunAsync(arguments, ListingTimeout, cancellationToken).ConfigureAwait(false);
+        // rclone exit 5 denotes a temporary error. Discard the failed output and
+        // retry only this read-only listing, never alias probes or archive writes.
+        if (result.StartSucceeded && !result.OutputTruncated
+            && (result.TimedOut || result.ExitCode == 5)
+            && RcloneCliHost.ClassifyRemoteFailure(result) is null)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+            result = await RunAsync(arguments, ListingTimeout, cancellationToken).ConfigureAwait(false);
+        }
+
+        RequireSuccess(result, "conflict-remote-list-failed");
+        return result;
     }
 
     private Task<RcloneCommandResult> RunAsync(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken)
