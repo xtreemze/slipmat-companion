@@ -24,8 +24,10 @@ requests and checks that every response has the same ordered IDs. It reports
 median response body bytes, time until headers are available, and time for
 the complete body. These are HTTP measurements, not user-perceived paint time
 or disk bytes. The approximate first-page query requests image references (not
-image binaries) and does not request user data, extra item fields, or every
-filter used by the app. A successful result does not authorize removing the
+image binaries) and does not request user data or every filter used by the app.
+For the default Slipmat Artists grid's page size and projected fields, use
+`--kind MusicArtist --limit 60`. This matches that route's two explicit fields,
+not its complete sort/filter/cache behavior or first paint. A successful result does not authorize removing the
 count from pagination: verify next-page detection and total-dependent UI
 against the exact client query before changing it.
 
