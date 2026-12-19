@@ -49,6 +49,9 @@ jobs:
           python3 scripts/verify_distribution_policy.py
           python3 scripts/verify_release_metadata.py --expected-version "$VERSION"
 
+      - name: Test synthetic VFS fixture origin containment and ranges
+        run: python3 -m unittest discover -s scripts/tests -p test_meter_vfs_fixture.py -v
+
       - name: Verify canonical fixture provenance
         run: python3 scripts/verify_upstream_fixture_parity.py
 
