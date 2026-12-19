@@ -55,6 +55,9 @@ jobs:
       - name: Test bounded JPEG XL corpus probe (no codec dependency)
         run: python3 -m unittest discover -s scripts/tests -p 'test_jxl_*.py' -v
 
+      - name: Test stock Jellyfin first-page catalog probe (loopback only)
+        run: python3 -m unittest discover -s scripts/tests -p test_measure_catalog_first_page.py -v
+
       - name: Set up Node for companion site
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
