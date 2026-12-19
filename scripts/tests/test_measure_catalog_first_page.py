@@ -17,7 +17,7 @@ PARENT = "aa" * 16
 
 
 class CatalogFirstPageTests(unittest.TestCase):
-    def measure(self, mismatch=False):
+    def measure(self, mismatch=False, kind="MusicAlbum", limit=30):
         requests = []
 
         class Catalog(BaseHTTPRequestHandler):
@@ -53,7 +53,8 @@ class CatalogFirstPageTests(unittest.TestCase):
             try:
                 result = subprocess.run(
                     [sys.executable, str(SCRIPT), f"http://127.0.0.1:{server.server_port}",
-                     PARENT, "--trials", "2", "--probe-companion"],
+                     PARENT, "--trials", "2", "--probe-companion", "--kind", kind,
+                     "--limit", str(limit)],
                     env={**os.environ, "JELLYFIN_BROWSE_TOKEN": TOKEN},
                     capture_output=True, text=True, timeout=10,
                     check=False,
@@ -70,7 +71,12 @@ class CatalogFirstPageTests(unittest.TestCase):
             self.assertEqual(path, "/Items")
             self.assertEqual(query["parentId"], [PARENT])
             self.assertEqual(query["enableTotalRecordCount"], [expected])
-            self.assertEqual(query["limit"], ["30"])
+            self.assertEqual(query["limit"], [str(limit)])
+            self.assertEqual(query["includeItemTypes"], [kind])
+            if kind == "MusicArtist":
+                self.assertEqual(query["fields"], ["SortName,PrimaryImageAspectRatio"])
+            else:
+                self.assertNotIn("fields", query)
             self.assertEqual(token, TOKEN)
         self.assertEqual(requests[4], ("/Plugins/AudioGateway/diagnostics/capabilities", {}, None))
         self.assertEqual(summary["companion_probe"]["status"], 404)
@@ -86,6 +92,11 @@ class CatalogFirstPageTests(unittest.TestCase):
             summary["with_total_count"]["median_bytes"],
             summary["without_total_count"]["median_bytes"],
         )
+
+    def test_artist_page_carries_first_grid_fields_and_limit(self):
+        result, summary = self.measure(kind="MusicArtist", limit=60)
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(summary["ordered_id_parity"])
 
     def test_incompatible_page_fails_parity(self):
         result, summary = self.measure(mismatch=True)
