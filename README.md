@@ -148,6 +148,26 @@ The remote namespace is visible without pre-copying its media. A file is downloa
 
 Jellyfin catalog metadata remains in Jellyfin's own data/database storage. Slipmat waveform/spectral/analysis sidecars remain in the companion artifact store and are not deleted when a media cache entry is evicted. Artwork palette evidence remains a bounded derived cache keyed by artwork revision. The cloud media mount is read-only, so server-side metadata writers cannot mutate the remote media tree through this projection.
 
+#### Externally mounted read-only cloud media
+
+An operator-supervised cloud mount, such as a Windows WinFsp/rclone service,
+is **not** a Companion-managed cloud projection. Set
+`ExternalReadOnlyCloudRoots` in the plugin configuration to the absolute paths
+Jellyfin actually uses for those libraries (for example,
+`<ExternalReadOnlyCloudRoots><string>X:\Music</string></ExternalReadOnlyCloudRoots>`),
+then restart Jellyfin. Use the same path spelling as the library and do not
+alias it through junctions or symlinks. Do not mix externally managed roots
+with an existing Companion mount, cache, migration or repair. The setting is
+empty by default; no cloud status is inferred from mountpoint names or drives.
+
+Recognition protects against background analysis and applies the cloud source
+stamp rules when serving cached artifacts. It does not configure or diagnose
+WinFsp/rclone, prove the mounted remote identity or read-only enforcement, or
+make a Jellyfin scan safe on a disconnected mount. Verify the mount, remote,
+and read-only state from the Jellyfin service identity, with separate
+startup/scan guards. On-demand analysis can still read media. Metadata
+write-back is not provided by this setting.
+
 The six-hour reconciliation task independently verifies/prepares every enabled VFS profile without queuing a Jellyfin namespace/catalog scan. It does not copy remote libraries and does not run Companion analysis backfill. Scheduled waveform/peak/spectral/loudness/rhythm analysis skips every VFS mount; cloud analysis remains explicit/request-driven. This makes Companion-owned automatic tasks payload-safe for VFS media.
 
 Jellyfin catalog refresh remains an explicit namespace-discovery action used for initial setup, migration cutover, or intentional catalog refresh. Jellyfin may probe uncached filesystem media while identifying catalog items and this adapter does not filter probes by VFS cache residency, so the plugin does not claim that an explicit Jellyfin catalog scan is payload-free. rclone's directory cache/polling can make namespace changes visible at the mounted filesystem layer between explicit catalog refreshes.

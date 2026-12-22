@@ -47,7 +47,7 @@ internal static class JellyfinAlbumLoudnessManifestFactory
                      .ThenBy(track => track.Id.ToString("N"), System.StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (RuntimeSettings.IsCloudProjectionPath(configuration, audio.Path))
+            if (RuntimeSettings.IsCloudMediaPath(configuration, audio.Path))
             {
                 return AlbumManifestBuildStatus.CloudExcluded;
             }

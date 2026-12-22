@@ -113,7 +113,7 @@ public sealed class IntegratedAnalysisWorker : BackgroundService
     {
         if (args.Item is Audio audio
             && audio.IsFileProtocol
-            && !RuntimeSettings.IsCloudProjectionPath(
+            && !RuntimeSettings.IsCloudMediaPath(
                 _configurationSource.GetCurrent(),
                 audio.Path))
         {

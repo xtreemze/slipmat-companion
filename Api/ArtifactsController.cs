@@ -255,7 +255,7 @@ public class ArtifactsController : ControllerBase
     {
         var audio = _library.GetItemById(itemId) as Audio;
         return audio is not null
-            && RuntimeSettings.IsCloudProjectionPath(config, audio.Path)
+            && RuntimeSettings.IsCloudMediaPath(config, audio.Path)
             && !AnalysisSourceStamp.IsCurrent(storeRoot, subjectStoreKey, audio.Path);
     }
 
