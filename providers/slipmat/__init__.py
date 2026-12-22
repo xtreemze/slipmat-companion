@@ -24,7 +24,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
-from aiohttp import ClientError, web
+from aiohttp import ClientError, ClientTimeout, web
 from music_assistant_models.auth import Scope
 from music_assistant_models.enums import MediaType
 from music_assistant_models.errors import MediaNotFoundError
@@ -54,6 +54,10 @@ if TYPE_CHECKING:
 PLUGIN_VERSION = "0.1.0"
 SOURCE_ROUTE = "/slipmat/source"
 CHUNK_SIZE = 256 * 1024
+# A cold file behind a cloud (rclone VFS) mount can take many seconds to produce its first
+# byte and minutes to stream in full, and Slipmat preloads whole tracks. aiohttp's default
+# 300 s *total* timeout would cut those off, so bound only connect and stalls between reads.
+UPSTREAM_TIMEOUT = ClientTimeout(total=None, connect=15, sock_connect=15, sock_read=120)
 CORS_HEADERS = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
@@ -210,8 +214,13 @@ class SlipmatCompanionProvider(PluginProvider):
     ) -> web.StreamResponse:
         session = self.mass.http_session if verify_ssl else self.mass.http_session_no_ssl
         upstream_headers = pick_headers(request.headers, FORWARDED_REQUEST_HEADERS)
+        # bytes must be the stored original, so never let the origin compress them
+        upstream_headers["Accept-Encoding"] = "identity"
+        response: web.StreamResponse | None = None
         try:
-            async with session.request(request.method, url, headers=upstream_headers) as upstream:
+            async with session.request(
+                request.method, url, headers=upstream_headers, timeout=UPSTREAM_TIMEOUT
+            ) as upstream:
                 if upstream.status not in (200, 206, 416):
                     # never echo the upstream URL: it may embed a provider API key
                     self.logger.warning("Upstream source answered HTTP %s", upstream.status)
@@ -228,6 +237,16 @@ class SlipmatCompanionProvider(PluginProvider):
                         await response.write(chunk)
                 await response.write_eof()
                 return response
+        except ConnectionResetError:
+            # the player left (seek, skip, or tab closed): leaving the `async with` above
+            # already closed the upstream request, which stops the origin reading the file
+            self.logger.debug("Slipmat client closed the source stream early")
+            if response is not None:
+                return response
+            raise web.HTTPBadRequest(headers=CORS_HEADERS) from None
+        except TimeoutError as err:
+            self.logger.warning("Upstream source timed out")
+            raise web.HTTPGatewayTimeout(headers=CORS_HEADERS) from err
         except ClientError as err:
             self.logger.warning("Upstream source request failed: %s", type(err).__name__)
             raise web.HTTPBadGateway(headers=CORS_HEADERS) from err
