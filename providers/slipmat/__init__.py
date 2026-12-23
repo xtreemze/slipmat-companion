@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from aiohttp import ClientError, ClientTimeout, web
 from music_assistant_models.auth import Scope
 from music_assistant_models.enums import MediaType
-from music_assistant_models.errors import MediaNotFoundError
+from music_assistant_models.errors import InvalidDataError, MediaNotFoundError
 
 from music_assistant.controllers.webserver.helpers.auth_middleware import get_current_user
 from music_assistant.models.plugin import PluginProvider
@@ -41,7 +41,7 @@ from .source_plan import (
     pick_headers,
     plan_original_source,
 )
-from .source_tokens import SourceTokenStore
+from .source_tokens import SourceTokenStore, is_short_lease
 
 if TYPE_CHECKING:
     from music_assistant_models.config_entries import ProviderConfig
@@ -59,6 +59,7 @@ CHUNK_SIZE = 256 * 1024
 # 300 s *total* timeout would cut those off, so bound only connect and stalls between reads.
 UPSTREAM_TIMEOUT = ClientTimeout(total=None, connect=15, sock_connect=15, sock_read=120)
 CORS_HEADERS = {
+    "Cache-Control": "private, no-store",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
     "Access-Control-Allow-Headers": "Range, If-Range",
@@ -115,14 +116,21 @@ class SlipmatCompanionProvider(PluginProvider):
         return build_capabilities(PLUGIN_VERSION, original_source=True)
 
     async def resolve_source(
-        self, item_id: str, provider_instance_id_or_domain: str = "library"
+        self,
+        item_id: str,
+        provider_instance_id_or_domain: str = "library",
+        lease_seconds: int | None = None,
     ) -> dict[str, Any]:
         """
         Mint a source token for one track.
 
         :param item_id: Track id, as Slipmat received it from MA.
         :param provider_instance_id_or_domain: Provider of that id ("library" for MA's library).
+        :param lease_seconds: Optional short grant duration, 30-120 seconds inclusive.
         """
+        if lease_seconds is not None and not is_short_lease(lease_seconds):
+            msg = "Source lease must be an integer between 30 and 120 seconds"
+            raise InvalidDataError(msg)
         candidates = await self._candidate_mappings(item_id, provider_instance_id_or_domain)
         reasons: list[str] = []
         for provider_id, provider_item_id in candidates:
@@ -138,13 +146,16 @@ class SlipmatCompanionProvider(PluginProvider):
                 continue
             user = get_current_user()
             token, grant = self._tokens.mint(
-                provider_id, provider_item_id, user.user_id if user else None
+                provider_id,
+                provider_item_id,
+                user.user_id if user else None,
+                lease_seconds=lease_seconds,
             )
             fmt = details.audio_format
             return {
                 "available": True,
                 "url": f"{SOURCE_ROUTE}?token={token}",
-                "expiresInSeconds": int(grant.expires_at - time.monotonic()),
+                "expiresInSeconds": self._tokens.remaining_seconds(grant),
                 "provider": provider_id,
                 "providerItemId": provider_item_id,
                 "representation": "original",
