@@ -79,7 +79,8 @@ public class CapabilitiesController : ControllerBase
                 PodcastSnapshotCache: false,
                 RemoteMediaRelay: true,
                 ArtworkPalette: true,
-                PhysicalMediaMaterials: storeWritable),
+                PhysicalMediaMaterials: storeWritable,
+                PodcastFeedCache: storeWritable),
             AnalyzerHealthy: analyzerHealthy,
             StoreWritable: storeWritable,
             DegradedReasons: degradedReasons);

@@ -51,6 +51,7 @@ The following protocol slots intentionally advertise `false`:
 
 - `atlasProjectionCache` — the existing C# Atlas implementation still contains resolver and product-semantic decisions;
 - `acquisitionSearch` — the experimental streamrip implementation has no production client-owned equivalent yet;
+- `podcastFeedCache` — the fetch endpoint serves public feed responses from a server-side raw-response cache (see below);
 - `podcastSnapshotCache` — normalized feed snapshots remain client/provider-owned; the companion fetcher does not persist or normalize them.
 
 Those Atlas/provider sources remain in the repository as refactoring material, but they are excluded from the shipping plugin assembly in `Jellyfin.Plugin.AudioGateway.csproj`. The test project compiles them separately so their behavioral tests remain available while the implementations are reduced to pure cache/adapter behavior. Their controllers also retain `[NonController]` as a second guard.
@@ -332,6 +333,12 @@ Security and resource bounds are enforced in the transport:
 - decoded response ceilings are 4 MiB for feeds, 1 MiB for chapters, and 2 MiB for transcripts.
 
 `podcastFeedRefresh` therefore means “the companion can safely execute bounded podcast resource acquisition.” The client still owns refresh generations, feed parsing, identity, last-known-good snapshot replacement, and all presentation/playback semantics. `podcastSnapshotCache` remains false.
+
+### Feed response cache (`podcastFeedCache`)
+
+For `kind: "feed"` the fetch endpoint keeps the exact upstream bytes, final URL, content type and validators under `{storeRoot}/podcast-feeds/`. A cached feed younger than 10 minutes is served without contacting the host; an older one (up to 7 days) is served immediately while a conditional revalidation runs in the background; a failed revalidation keeps serving the last copy. A request whose `etag`/`lastModified` matches the cached copy gets `not-modified`. This is an HTTP cache only: parsing, snapshots and last-known-good replacement stay with the client.
+
+Entries are shared across users, so only credential-free feed URLs without a query string are cached. Tokenised or signed URLs, and chapters/transcripts, always go straight to the upstream host.
 
 ## Authority rules
 

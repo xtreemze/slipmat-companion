@@ -15,7 +15,8 @@
     "podcastFeedRefresh": true,
     "podcastSnapshotCache": false,
     "remoteMediaRelay": true,
-    "artworkPalette": true
+    "artworkPalette": true,
+    "podcastFeedCache": true
   },
   "analyzerHealthy": true,
   "storeWritable": true,
