@@ -33,7 +33,11 @@ file, so Jellyfin-backed tracks stay bit-perfect.
 
 The plugin is meant for Music Assistant's community catalog, which installs from this
 repository's `providers/slipmat` folder. Until the catalog lists it, copy the folder into
-the Music Assistant server's development providers folder.
+the Music Assistant server's development providers folder. On Home Assistant, use the
+[Music Assistant DEV SERVER app](https://contributors.music-assistant.io/providers/building-a-provider/#on-home-assistant)
+with `provider_repo` set to `xtreemze/slipmat-companion@<commit>`, replacing `<commit>`
+with the tested revision. Use the dev app's separate data; do not run it alongside
+another Music Assistant app on the same host, because they share ports.
 
 ## Tests
 
@@ -45,3 +49,17 @@ python -m pytest music-assistant-tests
 The tests run the real route against a real aiohttp origin, which checks range relay and
 byte identity, and stub Music Assistant at the provider boundary. They were last run
 against music-assistant/server `e53b636` (API schema 132).
+
+For a real-server smoke test, use a current Music Assistant server checkout that
+provides `music_assistant.testing`, with its test dependencies and the dependencies
+from its bundled Sendspin provider installed. Run:
+
+```bash
+python -m pytest -rs music-assistant-tests/test_server_startup.py
+```
+
+This test starts a temporary server on loopback, with device discovery disabled.
+It configures the companion using the authenticated API and verifies command and
+HTTP route registration and removal. A skip means the checkout lacks the upstream
+test fixture; it is not a pass. The smoke test does not connect to Jellyfin or certify
+playback through Slipmat.
