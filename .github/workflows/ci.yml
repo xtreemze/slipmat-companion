@@ -52,6 +52,9 @@ jobs:
       - name: Test synthetic VFS fixture origin containment and ranges
         run: python3 -m unittest discover -s scripts/tests -p test_meter_vfs_fixture.py -v
 
+      - name: Test offline VFS metadata and peak-retention contract
+        run: python3 -m unittest discover -s scripts/tests -p test_vfs_sidecar_acceptance.py -v
+
       - name: Verify canonical fixture provenance
         run: python3 scripts/verify_upstream_fixture_parity.py
 
