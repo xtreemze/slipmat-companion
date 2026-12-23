@@ -20,7 +20,8 @@ public record ExtensionModules(
     [property: JsonPropertyName("podcastSnapshotCache")] bool PodcastSnapshotCache,
     [property: JsonPropertyName("remoteMediaRelay")] bool RemoteMediaRelay,
     [property: JsonPropertyName("artworkPalette")] bool ArtworkPalette = false,
-    [property: JsonPropertyName("physicalMediaMaterials")] bool PhysicalMediaMaterials = false
+    [property: JsonPropertyName("physicalMediaMaterials")] bool PhysicalMediaMaterials = false,
+    [property: JsonPropertyName("podcastFeedCache")] bool PodcastFeedCache = false
 );
 
 /// <summary>

@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using Jellyfin.Plugin.AudioGateway.Configuration;
 using Jellyfin.Plugin.AudioGateway.Models;
 using Jellyfin.Plugin.AudioGateway.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -36,8 +37,11 @@ public class PodcastResourceFetchController : ControllerBase
     {
         try
         {
-            var response = await PodcastResourceFetchService.FetchAsync(
+            var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
+            var response = await PodcastFeedCacheService.GetAsync(
+                    RuntimeSettings.ResolveStoreRoot(config),
                     request,
+                    PodcastResourceFetchService.FetchAsync,
                     HttpContext.RequestAborted)
                 .ConfigureAwait(false);
             return Ok(response);
