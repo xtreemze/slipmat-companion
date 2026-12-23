@@ -92,7 +92,7 @@ public sealed class AnalysisBackfillTask : IScheduledTask
                 cancellationToken.ThrowIfCancellationRequested();
                 if (items[index] is Audio audio && audio.IsFileProtocol)
                 {
-                    if (RuntimeSettings.IsCloudProjectionPath(config, audio.Path))
+                    if (RuntimeSettings.IsCloudMediaPath(config, audio.Path))
                     {
                         cloudExcluded++;
                     }

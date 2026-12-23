@@ -100,6 +100,11 @@ public sealed class CloudMigrationCoordinator
             }
 
             var localPath = Path.GetFullPath(folder.Locations[0]);
+            if (RuntimeSettings.OverlapsExternalReadOnlyCloudRoot(config, localPath))
+            {
+                throw new InvalidOperationException("external-cloud-root-not-managed");
+            }
+
             var currentJobs = await _store.LoadAllAsync(cancellationToken).ConfigureAwait(false);
             CloudLibraryScanPolicy? previousScanPolicy = null;
             if (currentJobs.Any(job => job.SourcePathRepairOwnsJob == true && PathsOverlap(job.LocalPath, localPath)))
@@ -678,6 +683,13 @@ public sealed class CloudMigrationCoordinator
         }
 
         var path = folder.Locations[0];
+        if (RuntimeSettings.OverlapsExternalReadOnlyCloudRoot(config, path))
+        {
+            return new CloudMigrationCandidate(
+                folder.Name, folder.CollectionType?.ToString(), path, null, false,
+                "external-cloud-root-not-managed");
+        }
+
         if (!profileGroups.TryGetValue(folder.Name, out var profiles)
             || profiles.Length == 0)
         {

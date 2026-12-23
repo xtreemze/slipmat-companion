@@ -123,7 +123,8 @@ public sealed class CloudProjectionService
                 // A recovery mount must not overlap any configured profile
                 // mount/cache, nor the selected profile cache. Do not overwrite
                 // even an empty existing directory or an adjacent mount marker.
-                if (PathsOverlap(path, resolved.CachePath)
+                if (RuntimeSettings.OverlapsExternalReadOnlyCloudRoot(rootConfig, path)
+                    || PathsOverlap(path, resolved.CachePath)
                     || File.Exists(path)
                     || Directory.Exists(path)
                     || File.Exists(GetMountMarkerPath(path))
@@ -711,6 +712,7 @@ public sealed class CloudProjectionService
         }
 
         projectionConfig = RuntimeSettings.ProfileAsLegacyConfiguration(selected);
+        projectionConfig.ExternalReadOnlyCloudRoots = rootConfig.ExternalReadOnlyCloudRoots;
         code = "configured";
         return true;
     }
@@ -1032,6 +1034,13 @@ public sealed class CloudProjectionService
         catch (Exception)
         {
             code = "projection-path-invalid";
+            return false;
+        }
+
+        if (RuntimeSettings.OverlapsExternalReadOnlyCloudRoot(config, fullProjectionPath)
+            || RuntimeSettings.OverlapsExternalReadOnlyCloudRoot(config, fullCachePath))
+        {
+            code = "external-cloud-root-not-managed";
             return false;
         }
 

@@ -72,6 +72,13 @@ public class PluginConfiguration : BasePluginConfiguration
     public CloudLibraryProfile[] CloudLibraries { get; set; } = Array.Empty<CloudLibraryProfile>();
 
     /// <summary>
+    /// Absolute Jellyfin-visible roots of read-only cloud media mounted by the operator.
+    /// Classifies media for analysis and excludes it from managed VFS operations.
+    /// Does not configure a mount, establish readiness, or authorize a scan.
+    /// </summary>
+    public string[] ExternalReadOnlyCloudRoots { get; set; } = Array.Empty<string>();
+
+    /// <summary>
     /// Gets or sets a value indicating whether albums are offered captures of
     /// their physical packaging (back cover, disc, booklet, tray) for the
     /// Package Inspector. Cover Art Archive and TheAudioDB need no account;

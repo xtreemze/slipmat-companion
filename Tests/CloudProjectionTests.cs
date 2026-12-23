@@ -404,6 +404,45 @@ public class CloudProjectionTests
             runner.Invocations[^1].Arguments);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExternalRootOverlap_DoesNotInvokeRcloneOrOfferRecovery(bool mountOverlaps)
+    {
+        using var temp = new TempDirectory();
+        var external = Path.Combine(temp.Path, "external");
+        var mount = mountOverlaps ? Path.Combine(external, "mount") : Path.Combine(temp.Path, "mount");
+        var cache = mountOverlaps ? Path.Combine(temp.Path, "cache") : Path.Combine(external, "cache");
+        var config = new PluginConfiguration
+        {
+            ExternalReadOnlyCloudRoots = [external],
+            CloudLibraries =
+            [
+                new CloudLibraryProfile
+                {
+                    Id = "music",
+                    Enabled = true,
+                    RemoteName = "tele2",
+                    RemotePath = "Media/Music",
+                    ProjectionPath = mount,
+                    CachePath = cache,
+                    LibraryName = "Music",
+                    CollectionType = "music",
+                },
+            ],
+        };
+        var runner = new FakeRunner();
+        var service = CreateService(config, runner, new FakeLibraryProjection());
+
+        Assert.Equal("external-cloud-root-not-managed", service.SuggestRecoveryPath("music").Code);
+        Assert.Equal("external-cloud-root-not-managed", (await service.ReconcileAsync("music")).Code);
+
+        config.CloudLibraries[0].Enabled = false;
+        Assert.Equal("external-cloud-root-not-managed", await service.UnmountAsync("music"));
+        Assert.Empty(runner.Invocations);
+        Assert.False(Directory.Exists(external));
+    }
+
     [Fact]
     public async Task Unmount_EnabledProfile_RequiresDisableAndSave()
     {

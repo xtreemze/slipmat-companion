@@ -180,6 +180,69 @@ public static class RuntimeSettings
             CloudIdentityDigest(remoteName, remotePath));
     }
 
+    /// <summary>Classifies cloud media without observing or owning its mount.</summary>
+    public static bool IsCloudMediaPath(PluginConfiguration config, string? itemPath)
+        => MatchesExternalReadOnlyCloudRoot(config, itemPath, includeAncestors: false)
+            || IsCloudProjectionPath(config, itemPath);
+
+    /// <summary>Prevents managed operations on an external root or any containing directory.</summary>
+    public static bool OverlapsExternalReadOnlyCloudRoot(PluginConfiguration config, string? path)
+        => MatchesExternalReadOnlyCloudRoot(config, path, includeAncestors: true);
+
+    private static bool MatchesExternalReadOnlyCloudRoot(
+        PluginConfiguration config,
+        string? path,
+        bool includeAncestors)
+    {
+        if (!TryNormalizeAbsolutePath(path, out var candidate))
+        {
+            return false;
+        }
+
+        foreach (var configuredRoot in config.ExternalReadOnlyCloudRoots ?? [])
+        {
+            if (TryNormalizeAbsolutePath(configuredRoot, out var root)
+                && (IsWithinPath(candidate, root) || (includeAncestors && IsWithinPath(root, candidate))))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryNormalizeAbsolutePath(string? value, out string path)
+    {
+        path = string.Empty;
+        if (string.IsNullOrWhiteSpace(value) || !Path.IsPathFullyQualified(value))
+        {
+            return false;
+        }
+
+        // A Windows device path bypasses Win32 normalization; only support the
+        // ordinary DOS or UNC spelling that Jellyfin uses for the library.
+        if (OperatingSystem.IsWindows()
+            && value.Length >= 4
+            && Path.IsPathRooted(value)
+            && value[0] is '\\' or '/'
+            && value[1] is '\\' or '/'
+            && value[2] is '.' or '?'
+            && value[3] is '\\' or '/')
+        {
+            return false;
+        }
+
+        try
+        {
+            path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     public static bool IsCloudProjectionPath(
         PluginConfiguration config,
         string? itemPath,
@@ -245,7 +308,7 @@ public static class RuntimeSettings
             return true;
         }
 
-        var prefix = string.Concat(root, Path.DirectorySeparatorChar);
+        var prefix = Path.EndsInDirectorySeparator(root) ? root : string.Concat(root, Path.DirectorySeparatorChar);
         return candidate.StartsWith(prefix, comparison);
     }
 

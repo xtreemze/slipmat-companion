@@ -69,7 +69,7 @@ public class TrackPlaybackEventService
         }
         var config = Plugin.Instance?.Configuration ?? new PluginConfiguration();
         if (sidecar is not null
-            && RuntimeSettings.IsCloudProjectionPath(config, audio.Path)
+            && RuntimeSettings.IsCloudMediaPath(config, audio.Path)
             && !AnalysisSourceStamp.IsCurrent(storeRoot, subjectStoreKey, audio.Path))
         {
             sidecar = null;

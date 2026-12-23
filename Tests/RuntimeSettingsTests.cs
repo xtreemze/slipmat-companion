@@ -142,6 +142,57 @@ public class RuntimeSettingsTests
     }
 
     [Fact]
+    public void ExternalReadOnlyCloudRoot_ClassifiesWithoutManagedProfileOrFilesystem()
+    {
+        using var temp = new TemporaryDirectory();
+        var mount = Path.Combine(temp.Path, "external");
+        var config = new PluginConfiguration { ExternalReadOnlyCloudRoots = [mount] };
+
+        Assert.False(Directory.Exists(mount));
+        Assert.Empty(RuntimeSettings.GetCloudLibraries(config));
+        Assert.False(RuntimeSettings.IsCloudProjectionPath(config, mount));
+        Assert.True(RuntimeSettings.IsCloudMediaPath(config, mount));
+        Assert.True(RuntimeSettings.IsCloudMediaPath(config, Path.Combine(mount, "a.flac")));
+        Assert.False(RuntimeSettings.IsCloudMediaPath(config, Path.Combine(mount + "-local", "a.flac")));
+        Assert.False(RuntimeSettings.IsCloudMediaPath(config, Path.Combine(mount, "..", "a.flac")));
+        Assert.True(RuntimeSettings.OverlapsExternalReadOnlyCloudRoot(config, temp.Path));
+        Assert.False(RuntimeSettings.OverlapsExternalReadOnlyCloudRoot(config, mount + "-local"));
+    }
+
+    [Fact]
+    public void ExternalReadOnlyCloudRoot_IgnoresNonQualifiedEntries()
+    {
+        var path = Path.GetFullPath("relative");
+        var config = new PluginConfiguration { ExternalReadOnlyCloudRoots = ["relative", " ", "bad\0path"] };
+        Assert.False(RuntimeSettings.IsCloudMediaPath(config, path));
+        Assert.False(RuntimeSettings.IsCloudMediaPath(config, "relative"));
+    }
+
+    [Fact]
+    public void ExternalReadOnlyCloudRoot_RoundTripsPluginXml()
+    {
+        using var temp = new TemporaryDirectory();
+        var roots = new[] { Path.Combine(temp.Path, "Cloud Music") };
+        var serializer = new System.Xml.Serialization.XmlSerializer(typeof(PluginConfiguration));
+        using var stream = new MemoryStream();
+        serializer.Serialize(stream, new PluginConfiguration { ExternalReadOnlyCloudRoots = roots });
+        stream.Position = 0;
+        var restored = Assert.IsType<PluginConfiguration>(serializer.Deserialize(stream));
+
+        Assert.Equal(roots, restored.ExternalReadOnlyCloudRoots);
+        Assert.Empty(RuntimeSettings.GetCloudLibraries(restored));
+    }
+
+    [Fact]
+    public void ExternalReadOnlyCloudRoot_RecognizesFilesAtFilesystemRoot()
+    {
+        using var temp = new TemporaryDirectory();
+        var root = Path.GetPathRoot(temp.Path)!;
+        var config = new PluginConfiguration { ExternalReadOnlyCloudRoots = [root] };
+        Assert.True(RuntimeSettings.IsCloudMediaPath(config, Path.Combine(root, "Cloud", "a.flac")));
+    }
+
+    [Fact]
     public void IsCloudProjectionPath_MatchesOnlyFilesWithinConfiguredMount()
     {
         using var temp = new TemporaryDirectory();
