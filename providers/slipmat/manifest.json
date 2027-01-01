@@ -1,0 +1,14 @@
+{
+  "type": "plugin",
+  "domain": "slipmat",
+  "stage": "experimental",
+  "name": "Slipmat companion",
+  "description": "Serves original-quality track sources to the Slipmat player so it can play your Music Assistant library bit-perfect with its own queue and transitions.",
+  "codeowners": ["@xtreemze"],
+  "provides": [],
+  "requirements": [],
+  "documentation": "https://github.com/xtreemze/slipmat-companion/tree/main/providers/slipmat",
+  "multi_instance": false,
+  "builtin": false,
+  "icon": "record-player"
+}

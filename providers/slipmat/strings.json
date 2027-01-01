@@ -1,0 +1,5 @@
+{
+  "manifest": {
+    "description": "Serves original-quality track sources to the Slipmat player so it can play your Music Assistant library bit-perfect with its own queue and transitions."
+  }
+}
