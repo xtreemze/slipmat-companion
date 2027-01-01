@@ -7,7 +7,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.AudioGateway.Services;
 
-internal sealed record MusicRecord(string Path, string State, DateTimeOffset Utc, string Sha256);
+internal sealed record MusicRecord(string Path, string State, DateTimeOffset Utc, string Sha256,
+    string? Profile = null, string? IndexState = null);
 internal sealed record MusicReview(string State, string Sha256, string? ReviewId, string? Title, string? Artist,
     string? Album, string? PreviousPath = null);
 internal sealed record MusicReceipt(string State, bool RefreshQueued);
@@ -24,17 +25,17 @@ public sealed class MusicManagement : BackgroundService
     private sealed record Stage(string Owner, MusicTarget Target, string Path, string File, string Hash,
         long Size, DateTimeOffset Expires);
     private readonly Dictionary<string, Stage> _staged = new();
-    private readonly Dictionary<(MusicTarget Target, string Directory), DateTimeOffset> _pending = new();
+    private readonly Dictionary<(string Binding, MusicRecord Item), DateTimeOffset> _pending = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly IMusicImportProvider _provider;
     internal IMusicLibraryTarget Targets { get; }
     private readonly string _directory;
     private readonly TimeProvider _clock;
-    private readonly Action<string> _refresh;
+    private readonly Func<MusicTarget, string, CancellationToken, Task<bool>> _refresh;
     private readonly ILogger<MusicManagement> _logger;
 
     internal MusicManagement(IMusicLibraryTarget targets, IMusicImportProvider provider, string store,
-        Action<string> refresh, TimeProvider clock, ILogger<MusicManagement> logger)
+        Func<MusicTarget, string, CancellationToken, Task<bool>> refresh, TimeProvider clock, ILogger<MusicManagement> logger)
     {
         Targets = targets;
         _provider = provider;
@@ -84,10 +85,13 @@ public sealed class MusicManagement : BackgroundService
 
     private void Record(Stage stage)
     {
-        var item = new MusicRecord(stage.Path, "imported", _clock.GetUtcNow(), stage.Hash);
+        var audio = IsAudio(stage.Path);
+        var item = new MusicRecord(stage.Path, "imported", _clock.GetUtcNow(), stage.Hash,
+            stage.Target.Profile, audio ? "pending" : null);
         var history = History(stage.Target).Where(h => h.Path != stage.Path || h.Sha256 != stage.Hash)
-            .Prepend(item).Take(500).ToArray();
+            .Prepend(item).Where((h, i) => i < 500 || h.IndexState == "pending").ToArray();
         Save(stage.Target.Binding, history);
+        if (audio) _pending[(stage.Target.Binding, item)] = item.Utc;
     }
 
     // One scoped file per edited track. Capture before changing Jellyfin so even a failed
@@ -230,29 +234,71 @@ public sealed class MusicManagement : BackgroundService
             Remove(key, stage);
             return new MusicReceipt("duplicate", false);
         }
-        var parent = Path.GetDirectoryName(Path.Combine(target.Mount, path))!;
-        _pending[(target, parent)] = _clock.GetUtcNow().AddMinutes(6);
         Remove(key, stage);
-        return new MusicReceipt("imported", true);
+        return new MusicReceipt("imported", IsAudio(path));
     }, ct);
+
+    private static bool IsAudio(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is not (".jpg" or ".jpeg" or ".png" or ".lrc");
+
+    internal void RestorePending()
+    {
+        if (!Directory.Exists(_directory)) return;
+        foreach (var file in Directory.EnumerateFiles(_directory, "*.json"))
+        {
+            var key = Path.GetFileNameWithoutExtension(file);
+            if (key.Length != 64 || !key.All(char.IsAsciiHexDigit)) continue;
+            foreach (var item in Read<MusicRecord>(key))
+                if (item.IndexState == "pending" && !string.IsNullOrEmpty(item.Profile))
+                    _pending[(key, item)] = item.Utc;
+        }
+    }
 
     internal async Task TickAsync(CancellationToken ct)
     {
+        (string Binding, MusicRecord Item)[] due;
         await _gate.WaitAsync(ct);
         try
         {
             Prune();
-            foreach (var (key, due) in _pending.ToArray())
-            {
-                if (due > _clock.GetUtcNow()) continue;
-                try
-                {
-                    if (await Targets.ResolveAsync(key.Target.Profile, ct) == key.Target) _refresh(key.Directory);
-                }
-                finally { _pending.Remove(key); }
-            }
+            due = _pending.Where(p => p.Value <= _clock.GetUtcNow()).OrderBy(p => p.Value)
+                .Take(16).Select(p => p.Key).ToArray();
         }
         finally { _gate.Release(); }
+
+        // One background worker. Keep Jellyfin metadata probes outside the staging lock.
+        foreach (var key in due)
+        {
+            var indexed = false;
+            try
+            {
+                var target = await Targets.ResolveAsync(key.Item.Profile!, ct);
+                if (target.Binding == key.Binding)
+                    indexed = await _refresh(target, key.Item.Path, ct);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            { _logger.LogWarning("Music indexing unavailable. Retrying verified import."); }
+
+            await _gate.WaitAsync(ct);
+            try
+            {
+                var now = _clock.GetUtcNow();
+                if (!indexed && now - key.Item.Utc < TimeSpan.FromHours(1))
+                {
+                    _pending[key] = now.AddSeconds(10);
+                    continue;
+                }
+                var history = Read<MusicRecord>(key.Binding);
+                var index = Array.IndexOf(history, key.Item);
+                if (index >= 0)
+                {
+                    history[index] = key.Item with { IndexState = indexed ? "indexed" : "failed" };
+                    Save(key.Binding, history);
+                }
+                _pending.Remove(key);
+            }
+            finally { _gate.Release(); }
+        }
     }
 
     /// <inheritdoc />
@@ -263,6 +309,7 @@ public sealed class MusicManagement : BackgroundService
         try
         {
             CloudMigrationJournal.RejectLink(_directory);
+            RestorePending();
             if (Directory.Exists(_directory))
                 foreach (var path in Directory.EnumerateFiles(_directory, "*.part"))
                     if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out _) &&
@@ -271,12 +318,12 @@ public sealed class MusicManagement : BackgroundService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         { _logger.LogWarning("Music staging cleanup unavailable"); }
         finally { _gate.Release(); }
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1), _clock);
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2), _clock);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             try { await TickAsync(stoppingToken); }
             catch (Exception ex) when (ex is not OperationCanceledException)
-            { _logger.LogWarning("Music refresh or cleanup unavailable. Scan Music manually if needed."); }
+            { _logger.LogWarning("Music indexing or cleanup unavailable."); }
         }
     }
 }

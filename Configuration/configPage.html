@@ -513,7 +513,7 @@
                             <details class="ag-details">
                                 <summary>Updating tags, artwork and audio</summary>
                                 <p>For a permanent change, edit a copy locally, then import it under a new name. Both versions will remain in the library. An alternate artwork filename may not become the primary cover.</p>
-                                <p>After import, allow a few minutes for the cloud listing to refresh. If an album is missing, scan the Music library in Jellyfin. Scans can use cloud bandwidth.</p>
+                                <p>New tracks appear automatically in Jellyfin. If a cloud listing is delayed, Companion retries for up to an hour. Check readiness for the latest indexing status.</p>
                             </details>
                         </section>
                         <details id="musicCatalogEditor" class="ag-details">
@@ -1631,6 +1631,7 @@
                             item.className = 'ag-result-row';
                             item.setAttribute('role', 'listitem');
                             item.textContent = read(entry, 'path') + ' · ' + new Date(read(entry, 'utc')).toLocaleString() +
+                                (read(entry, 'indexState') ? ' · Jellyfin indexing ' + read(entry, 'indexState') : '') +
                                 ' · SHA-256 ' + read(entry, 'sha256');
                             history.append(item);
                         }
@@ -1880,7 +1881,7 @@
                     const errors = rows.filter(row => row.state === 'error').length;
                     notice((paused ? 'Stopped. ' : '') +
                         (publish ? rows.filter(row => row.state === 'imported').length + ' imported. ' +
-                            (queued ? 'Refresh queued. ' : 'Allow time for cloud refresh, then scan in Jellyfin. ') :
+                            (queued ? 'Jellyfin will index new tracks automatically. ' : 'Allow time for cloud artwork and lyrics to appear. ') :
                             newRows().length + ' ready to add. ') +
                         (errors ? errors + ' need attention. Correct or remove those files before continuing.' :
                             'Check the file list for skipped items.'));

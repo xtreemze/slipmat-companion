@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using Jellyfin.Plugin.AudioGateway.Configuration;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Plugins;
@@ -47,16 +46,18 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
     /// <inheritdoc />
     public IEnumerable<PluginPageInfo> GetPages()
     {
+        // Jellyfin Web selects the first page here. A reverse proxy can mark its URL
+        // immutable, so change the key on upgrade and keep the original bookmark.
+        var resource = $"{typeof(Plugin).Namespace}.Configuration.configPage.html";
         return
         [
             new PluginPageInfo
             {
-                Name = Name,
-                EmbeddedResourcePath = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "{0}.Configuration.configPage.html",
-                    GetType().Namespace)
-            }
+                Name = $"{Name} {typeof(Plugin).Assembly.GetName().Version}",
+                DisplayName = Name,
+                EmbeddedResourcePath = resource
+            },
+            new PluginPageInfo { Name = Name, EmbeddedResourcePath = resource }
         ];
     }
 }

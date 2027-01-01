@@ -32,7 +32,7 @@ public sealed class MusicCatalogTests : IDisposable
     {
         _target = new MusicTarget("fixture", Guid.NewGuid(), Path.Combine(_root.FullName, "Music"),
             "fixture:Music", new string('a', 64), Path.Combine(_root.FullName, "cache"), 1L << 30);
-        _music = new MusicManagement(new Target(_target), null!, _root.FullName, _ => throw new NotSupportedException(),
+        _music = new MusicManagement(new Target(_target), null!, _root.FullName, (_, _, _) => throw new NotSupportedException(),
             TimeProvider.System, NullLogger<MusicManagement>.Instance);
         var library = DispatchProxy.Create<ILibraryManager, FakeLibrary>();
         _library = (FakeLibrary)(object)library;

@@ -30,7 +30,7 @@ public sealed class MusicManagementTests : IDisposable
         _target = new Target(new MusicTarget(Profile, Guid.NewGuid(), Path.Combine(_root.FullName, "mount"),
             Remote, new string('a', 64), Path.Combine(_root.FullName, "cache"), 1L << 30));
         _cloud = new Provider(_target);
-        _service = new MusicManagement(_target, _cloud, _root.FullName, _refreshes.Add, _clock,
+        _service = new MusicManagement(_target, _cloud, _root.FullName, (_, path, _) => { _refreshes.Add(path); return Task.FromResult(true); }, _clock,
             NullLogger<MusicManagement>.Instance);
     }
 
@@ -62,7 +62,7 @@ public sealed class MusicManagementTests : IDisposable
         var store = Directory.CreateDirectory(Path.Combine(_root.FullName, "Music"));
         _target.Current = _target.Current with { Root = "cloud:Music" };
         var provider = new MusicImportProvider(new MusicImportProviderTests.LocalRunner(binary!, _root.FullName));
-        using var music = new MusicManagement(_target, provider, _root.FullName, _refreshes.Add, _clock,
+        using var music = new MusicManagement(_target, provider, _root.FullName, (_, path, _) => { _refreshes.Add(path); return Task.FromResult(true); }, _clock,
             NullLogger<MusicManagement>.Instance);
         var controller = new MusicManagementController(music, null!)
         {
@@ -243,7 +243,7 @@ public sealed class MusicManagementTests : IDisposable
         Assert.Single((await Status()).History);
         _clock.Advance(7);
         await _service.TickAsync(default);
-        Assert.Equal(Path.Combine(_target.Current.Mount, "Artist", "Album"), Assert.Single(_refreshes));
+        Assert.Equal(Song, Assert.Single(_refreshes));
     }
 
     [Fact]
@@ -275,8 +275,11 @@ public sealed class MusicManagementTests : IDisposable
     {
         await Publish(await Review());
         var pending = await Review("Pending.wav", 2);
-        using var restarted = new MusicManagement(_target, _cloud, _root.FullName, _refreshes.Add, _clock,
+        using var restarted = new MusicManagement(_target, _cloud, _root.FullName, (_, path, _) => { _refreshes.Add(path); return Task.FromResult(true); }, _clock,
             NullLogger<MusicManagement>.Instance);
+        restarted.RestorePending();
+        await restarted.TickAsync(default);
+        Assert.Equal(Song, Assert.Single(_refreshes));
         var status = await restarted.StatusAsync(Profile, default);
         Assert.Equal(Song, Assert.Single(status.History).Path);
         await Assert.ThrowsAsync<MusicFailure>(() => restarted.PublishAsync(Owner, pending.ReviewId!, Profile,
@@ -285,7 +288,39 @@ public sealed class MusicManagementTests : IDisposable
     }
 
     [Fact]
-    public async Task RefreshIsDebouncedPerAlbumAndSkipsChangedTarget()
+    public void DirectoryFlushRequiresManagedServiceAndExactReadOnlyMount()
+    {
+        var t = _target.Current;
+        var unit = $"slipmat-vfs-{Guid.NewGuid():N}.service";
+        var group = "0::/system.slice/" + unit;
+        const string exe = "/usr/bin/rclone";
+        string[] args = [exe, "mount", t.Root, t.Mount, "--read-only", "--devname=" + t.Root];
+        Assert.True(MusicDirectoryCache.Matches(t, unit, group, exe, args));
+        Assert.False(MusicDirectoryCache.Matches(t, unit, group, exe, [.. args, "--read-only=false"]));
+        Assert.False(MusicDirectoryCache.Matches(t, unit, group, "/bin/other", args));
+        Assert.False(MusicDirectoryCache.Matches(t, unit, "foreign", exe, args));
+        Assert.False(MusicDirectoryCache.Matches(t with { Mount = "/other" }, unit, group, exe, args));
+    }
+
+    [Fact]
+    public async Task DelayedVisibilityRetriesWithoutRepublishing()
+    {
+        int calls = 0;
+        using var worker = new MusicManagement(_target, _cloud, _root.FullName, (_, _, _) => Task.FromResult(++calls > 1),
+            _clock, NullLogger<MusicManagement>.Instance);
+        using var stream = new MemoryStream(Audio());
+        var r = await worker.ReviewAsync(Owner, Profile, Binding, Song, stream, stream.Length, default);
+        await worker.PublishAsync(Owner, r.ReviewId!, Profile, Binding, Song, r.Sha256, true, default);
+        await worker.TickAsync(default);
+        Assert.Equal("pending", Assert.Single((await Status()).History).IndexState);
+        _clock.Advance(1);
+        await worker.TickAsync(default);
+        Assert.Equal("indexed", Assert.Single((await Status()).History).IndexState);
+        Assert.Equal(1, _cloud.Writes);
+    }
+
+    [Fact]
+    public async Task IndexesEachTrackPromptlyAndSkipsChangedTarget()
     {
         const string second = "Artist/Album/02.wav";
         const string other = "Other/Album/01.wav";
@@ -295,15 +330,14 @@ public sealed class MusicManagementTests : IDisposable
         await Publish(await Review(second, 1), second);
         _clock.Advance(2);
         await _service.TickAsync(default);
-        Assert.Equal(Path.Combine(_target.Current.Mount, "Other", "Album"), Assert.Single(_refreshes));
-        _clock.Advance(4);
+        Assert.Equal([Song, other, second], _refreshes);
+        Assert.All((await Status()).History, h => Assert.Equal("indexed", h.IndexState));
         await _service.TickAsync(default);
-        Assert.Equal(Path.Combine(_target.Current.Mount, "Artist", "Album"), _refreshes.Last());
         await Publish(await Review("Extra.wav", 3), "Extra.wav");
         _target.Current = _target.Current with { Binding = new string('b', 64) };
         _clock.Advance(7);
         await _service.TickAsync(default);
-        Assert.Equal(2, _refreshes.Count);
+        Assert.Equal(3, _refreshes.Count);
         Assert.Empty((await Status()).History);
     }
 
