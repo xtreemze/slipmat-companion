@@ -42,6 +42,12 @@ public sealed class MusicCatalogTests : IDisposable
             Id = Guid.NewGuid(), Name = "Old title", Path = Path.Combine(_target.Mount, "A", "B", "01.flac"),
             Artists = ["A"], Album = "B", IndexNumber = 1, ProductionYear = 1999
         };
+        _library.Album = new MusicAlbum
+        {
+            Id = Guid.NewGuid(), Name = "Album title", Path = Path.Combine(_target.Mount, "A", "B"),
+            AlbumArtists = ["Album artist"], Artists = ["Track artist"], IndexNumber = 7,
+            ProductionYear = 1999, RunTimeTicks = 90000000
+        };
         var projection = DispatchProxy.Create<ICloudLibraryProjection, FakeProjection>();
         _projection = (FakeProjection)projection;
         _catalog = new MusicCatalog(_music, library, projection);
@@ -74,6 +80,89 @@ public sealed class MusicCatalogTests : IDisposable
         Assert.True(query.Recursive);
         Assert.Equal(30, query.Limit);
         Assert.Equal("Old title", query.SearchTerm);
+    }
+
+    [Fact]
+    public async Task AlbumSearchAndEditAreExplicitScopedAndPreserveTrackAndDuration()
+    {
+        var controller = Controller();
+        controller.Request.Headers["Authorization"] = "synthetic";
+        var results = Assert.IsType<JsonResult>(await controller.Search(_target.Profile, "Album", default, albumEdit: true));
+        var entry = Assert.Single(Assert.IsType<MusicEntry[]>(results.Value));
+        Assert.Equal(_library.Album.Id, entry.Id);
+        Assert.Equal("Album artist", entry.Artist);
+        Assert.Equal("Album title", entry.Title);
+        Assert.Null(entry.Track);
+        Assert.Equal(Path.Combine("A", "B"), entry.Path);
+        Assert.Equal(BaseItemKind.MusicAlbum, Assert.Single(_library.Query!.IncludeItemTypes));
+        Assert.Equal(_target.Library, _library.Query.ParentId);
+
+        var request = new MusicEdit(_target.Profile, entry.Id, entry.Revision, "  New album  ", null, 2002, true);
+        var trackBefore = Current;
+        var response = Assert.IsType<JsonResult>(await controller.Edit(request, default));
+        var saved = Assert.IsType<MusicEntry>(response.Value);
+        Assert.Equal(_target.Library, _library.Query!.ParentId);
+        Assert.Equal(entry.Id, Assert.Single(_library.Query.ItemIds));
+        Assert.Equal("New album", saved.Title);
+        Assert.Equal(2002, saved.Year);
+        Assert.Null(saved.Track);
+        Assert.NotEqual(entry.Revision, saved.Revision);
+        Assert.Equal(7, _library.Album.IndexNumber);
+        Assert.Equal(90000000, _library.Album.RunTimeTicks);
+        Assert.Equal(trackBefore, Current);
+        await ExpectFailure(request, "catalog-changed");
+
+        var found = Assert.Single(await _catalog.SearchAsync(_target.Profile, "New album", default, albumEdit: true));
+        var prior = Assert.Single(found.Snapshots!);
+        Assert.Equal(entry.Title, prior.Title);
+        Assert.Null(prior.Track);
+        var restored = await _catalog.EditAsync(request with
+        {
+            Revision = found.Revision, Title = prior.Title, Year = prior.Year
+        }, default);
+        Assert.Equal(entry.Title, restored.Title);
+        Assert.Equal(entry.Year, restored.Year);
+        Assert.Equal(2, _library.Updates);
+    }
+
+    [Fact]
+    public async Task RejectsWrongKindAlbumTrackNumberAndUnscopedAlbumId()
+    {
+        var album = MusicCatalog.Describe(_library.Album, _target);
+        var edit = new MusicEdit(_target.Profile, album.Id, album.Revision, "Changed", null, null, true);
+        await ExpectFailure(edit with { Track = 1 }, "invalid-edit");
+        await ExpectFailure(edit with { AlbumEdit = false }, "outside-library");
+        await ExpectFailure(Edit with { AlbumEdit = true, Track = null }, "outside-library");
+        _library.AlbumInScope = false;
+        await ExpectFailure(edit, "outside-library");
+        _library.AlbumInScope = true;
+        _library.Album.Path = _target.Mount + ".foreign/album";
+        await ExpectFailure(edit, "outside-library");
+        Assert.Equal(0, _library.Updates);
+    }
+
+    [Fact]
+    public async Task AlbumWaitsForIndexerAndChecksRevisionUnderSharedLock()
+    {
+        var album = MusicCatalog.Describe(_library.Album, _target);
+        var edit = new MusicEdit(_target.Profile, album.Id, album.Revision, "Changed", null, null, true);
+        Task<MusicEntry> pending;
+        await MusicCatalog.WriteLock.WaitAsync();
+        try
+        {
+            pending = _catalog.EditAsync(edit, default);
+            Assert.False(pending.IsCompleted);
+            _library.Album.DateLastSaved = _library.Album.DateLastSaved.AddMinutes(1);
+        }
+        finally { MusicCatalog.WriteLock.Release(); }
+        Assert.Equal("catalog-changed", (await Assert.ThrowsAsync<MusicFailure>(() => pending)).Message);
+        Assert.Equal(0, _library.Updates);
+
+        var before = MusicCatalog.Describe(_library.Album, _target);
+        _library.FailUpdate = true;
+        await Assert.ThrowsAsync<IOException>(() => _catalog.EditAsync(edit with { Revision = before.Revision }, default));
+        Assert.Equal(before, MusicCatalog.Describe(_library.Album, _target));
+        Assert.Equal(7, _library.Album.IndexNumber);
     }
 
     [Fact]
@@ -280,6 +369,8 @@ public sealed class MusicCatalogTests : IDisposable
     public class FakeLibrary : DispatchProxy
     {
         public Audio Track { get; set; } = null!;
+        public MusicAlbum Album { get; set; } = null!;
+        public bool AlbumInScope { get; set; } = true;
         public CollectionFolder Folder { get; set; } = null!;
         public InternalItemsQuery? Query { get; set; }
         public int Updates { get; private set; }
@@ -294,9 +385,14 @@ public sealed class MusicCatalogTests : IDisposable
                     return id == Folder.Id ? Folder : id == Track.Id ? Track : null;
                 case "GetItemList":
                     Query = (InternalItemsQuery)args![0]!;
-                    return new List<BaseItem> { Track };
+                    Assert.Equal(Folder.Id, Query.ParentId);
+                    Assert.True(Query.Recursive);
+                    BaseItem item = Assert.Single(Query.IncludeItemTypes) == BaseItemKind.MusicAlbum ? Album : Track;
+                    if ((item == Album && !AlbumInScope) || (Query.ItemIds.Length > 0 && !Query.ItemIds.Contains(item.Id)))
+                        return new List<BaseItem>();
+                    return new List<BaseItem> { item };
                 case "UpdateItemAsync":
-                    Assert.Same(Track, args![0]);
+                    Assert.True(args![0] == Track || args[0] == Album);
                     Assert.Equal(ItemUpdateType.MetadataEdit, args[2]);
                     Updates++;
                     return FailUpdate ? Task.FromException(new IOException("write failed")) : Task.CompletedTask;

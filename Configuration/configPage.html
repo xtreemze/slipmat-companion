@@ -281,7 +281,7 @@
                             <button id="MusicJump" type="button" class="raised emby-button" is="emby-button" aria-controls="MusicManagement">
                                 <span>Manage music</span>
                             </button>
-                            <span class="fieldDescription">Import albums and edit Jellyfin track details.</span>
+                            <span class="fieldDescription">Import music and edit Jellyfin tracks and albums.</span>
                         </div>
                     </header>
                     <div class="verticalSection ag-section" role="region" aria-labelledby="AgInstallationTitle">
@@ -517,9 +517,16 @@
                             </details>
                         </section>
                         <details id="musicCatalogEditor" class="ag-details">
-                            <summary>Edit track details in Jellyfin</summary>
+                            <summary>Edit track or album details in Jellyfin</summary>
                             <p>Changes apply to the Jellyfin catalog only. A metadata refresh can replace them. The file, embedded tags and cloud backup stay unchanged.</p>
-                            <label for="CatalogQuery">Find a track in this library</label>
+                            <div class="selectContainer">
+                                <label class="selectLabel" for="CatalogKind">Edit details for</label>
+                                <select id="CatalogKind" is="emby-select" class="emby-select-withcolor emby-select">
+                                    <option value="track">Tracks</option>
+                                    <option value="album">Albums</option>
+                                </select>
+                            </div>
+                            <label id="CatalogQueryLabel" for="CatalogQuery">Find a track in this library</label>
                             <input type="search" is="emby-input" id="CatalogQuery" maxlength="120" placeholder="Enter at least two characters">
                             <button id="CatalogSearch" type="button" class="raised emby-button">Search tracks</button>
                             <p id="CatalogMessage" role="status"></p>
@@ -528,13 +535,16 @@
                                 <div id="CatalogPrior" hidden>
                                     <label for="CatalogVersions">Earlier catalog values</label>
                                     <select id="CatalogVersions" is="emby-select" style="max-width:100%"></select>
-                                    <p class="fieldDescription">Preview a previous title, track number and year. Save to Jellyfin to restore them.</p>
+                                    <p class="fieldDescription">Preview earlier values. Save to Jellyfin to restore them.</p>
                                 </div>
                                 <p id="CatalogPath" style="overflow-wrap:anywhere"></p>
-                                <label for="CatalogTitle">Track title</label>
+                                <p id="CatalogAlbumHint" class="fieldDescription" hidden>Only the album title and year change. Individual tracks keep their current details.</p>
+                                <label id="CatalogTitleLabel" for="CatalogTitle">Track title</label>
                                 <input id="CatalogTitle" type="text" is="emby-input" maxlength="256">
-                                <label for="CatalogTrack">Track number</label>
-                                <input id="CatalogTrack" type="text" inputmode="numeric" maxlength="4" is="emby-input">
+                                <div id="CatalogTrackField">
+                                    <label for="CatalogTrack">Track number</label>
+                                    <input id="CatalogTrack" type="text" inputmode="numeric" maxlength="4" is="emby-input">
+                                </div>
                                 <label for="CatalogYear">Release year</label>
                                 <input id="CatalogYear" type="text" inputmode="numeric" maxlength="4" is="emby-input">
                                 <div class="ag-actions">
@@ -1324,18 +1334,30 @@
             var MusicCatalog = (function() {
                 const editor = document.querySelector('#musicCatalogEditor');
                 const field = name => editor.querySelector('#Catalog' + name);
+                const albumMode = () => field('Kind').value === 'album';
+                const albumFlag = () => albumMode() ? { albumEdit: true } : {};
                 let current = null, generation = 0;
                 function reset() {
                     generation++;
                     current = null;
                     field('Fields').hidden = true;
                     field('Results').replaceChildren();
-                    field('Search').disabled = field('Save').disabled = false;
+                    field('Kind').disabled = field('Search').disabled = field('Save').disabled = false;
                     field('Query').value = field('Message').textContent = '';
+                    field('QueryLabel').textContent = albumMode() ? 'Find an album in this library' : 'Find a track in this library';
+                    field('Search').textContent = albumMode() ? 'Search albums' : 'Search tracks';
+                    field('TitleLabel').textContent = albumMode() ? 'Album title' : 'Track title';
+                    field('AlbumHint').hidden = !albumMode();
+                    field('TrackField').hidden = field('Track').disabled = albumMode();
                 }
+                field('Kind').addEventListener('change', () => {
+                    const query = field('Query').value;
+                    reset();
+                    field('Query').value = query;
+                });
                 async function api(profile, payload) {
                     const url = new URL(ApiClient.getUrl('Plugins/AudioGateway/music/catalog',
-                        payload ? {} : { projectionId: profile, query: field('Query').value.trim() }), location.href);
+                        payload ? {} : { projectionId: profile, query: field('Query').value.trim(), ...albumFlag() }), location.href);
                     const response = await fetch(url, {
                         method: payload ? 'POST' : 'GET', redirect: 'error', cache: 'no-store',
                         headers: musicHeaders(url, 'application/json'),
@@ -1346,7 +1368,7 @@
                 }
                 function preview(item) {
                     field('Title').value = item.title;
-                    field('Track').value = String(item.track ?? '');
+                    field('Track').value = albumMode() ? '' : String(item.track ?? '');
                     field('Year').value = String(item.year ?? '');
                 }
                 field('Versions').addEventListener('change', () => {
@@ -1382,21 +1404,26 @@
                         return;
                     }
                     const request = ++generation;
+                    current = null;
                     field('Fields').hidden = true;
                     field('Results').replaceChildren();
                     field('Search').disabled = true;
-                    message.textContent = 'Finding tracks…';
+                    const kind = albumMode() ? 'albums' : 'tracks';
+                    message.textContent = 'Finding ' + kind + '…';
                     try {
                         const items = await api(profile);
                         if (generation !== request) return;
-                        message.textContent = items.length ? 'Select a track to edit. Showing up to 30 matches.' : 'No matching tracks.';
+                        message.textContent = items.length
+                            ? (albumMode() ? 'Select an album' : 'Select a track') + ' to edit. Showing up to 30 matches.'
+                            : 'No matching ' + kind + '.';
                         for (const item of items) {
                             const button = document.createElement('button');
                             button.type = 'button';
                             button.className = 'ag-result-row emby-button';
                             button.style.cssText = 'text-align:left;white-space:normal;overflow-wrap:anywhere;max-width:100%';
-                            button.textContent = [item.title, item.artist, item.album, item.path].filter(Boolean).join(' · ');
-                            button.addEventListener('click', () => select(item));
+                            button.textContent = [item.title, item.artist, albumMode() ? item.year : item.album, item.path]
+                                .filter(Boolean).join(' · ');
+                            button.addEventListener('click', () => { if (generation === request) select(item); });
                             field('Results').append(button);
                         }
                     } catch {
@@ -1409,25 +1436,26 @@
                     if (!current || field('Save').disabled) return;
                     const message = field('Message');
                     const title = field('Title').value.trim();
-                    const numbers = [field('Track').value.trim(), field('Year').value.trim()];
+                    const numbers = [albumMode() ? '' : field('Track').value.trim(), field('Year').value.trim()];
                     if (!title || numbers.some(x => x && (!/^[0-9]{1,4}$/.test(x) || !Number(x)))) {
                         message.textContent = 'Enter a title. Use numbers from 1 to 9999 or leave optional fields empty.';
                         return;
                     }
                     const request = ++generation;
                     const profile = CloudActiveProfileId;
-                    field('Search').disabled = field('Save').disabled = true;
+                    field('Kind').disabled = field('Search').disabled = field('Save').disabled = true;
                     message.textContent = 'Saving to Jellyfin…';
                     try {
                         const saved = await api(profile, { projectionId: profile, id: current.id,
-                            revision: current.revision, title, track: Number(numbers[0]) || null, year: Number(numbers[1]) || null });
+                            revision: current.revision, title, track: Number(numbers[0]) || null,
+                            year: Number(numbers[1]) || null, ...albumFlag() });
                         if (request !== generation) return;
                         select(saved);
                         message.textContent = 'Saved to Jellyfin. Cloud files are unchanged.';
                     } catch {
                         if (request === generation) message.textContent = 'Save could not be confirmed. Search again to check the latest details.';
                     } finally {
-                        if (request === generation) field('Search').disabled = field('Save').disabled = false;
+                        if (request === generation) field('Kind').disabled = field('Search').disabled = field('Save').disabled = false;
                     }
                 }
                 field('Search').addEventListener('click', search);
