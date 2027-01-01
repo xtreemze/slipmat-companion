@@ -48,8 +48,11 @@ public sealed class MusicImportProvider(IRcloneProcessRunner runner) : IMusicImp
 
             if (match.IsDir || match.Size != size) return "conflict";
             // Do not infer identity from timestamps, sizes, or the provider's native checksums.
+            // rclone 1.74.4 can round a byte limit down at MiB scale (e.g. 1,146,408 B).
+            // Reserve one KiB for rounding. Exact listed size and SHA-256 remain mandatory.
+            var limit = size + (size >= 1 << 20 ? 1024 : 1);
             var hash = await RunAsync(["hashsum", "SHA256", parent, "--download", "--max-depth", "1",
-                "--max-transfer", FormattableString.Invariant($"{size + 1}B"), "--cutoff-mode", "hard"],
+                "--max-transfer", FormattableString.Invariant($"{limit}B"), "--cutoff-mode", "hard"],
                 ObjectTimeout, ct).ConfigureAwait(false);
             var line = hash.TrimEnd('\r', '\n');
             if (line.Length < 67 || !CloudConflictRecoveryPlanner.Digest(line[..64]) || line[64..] != "  " + name)

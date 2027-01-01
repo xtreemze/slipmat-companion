@@ -154,6 +154,24 @@ public sealed class MusicImportProviderTests : IDisposable
         Assert.Equal("abc", await File.ReadAllTextAsync(Path.Combine(music.FullName, path)));
     }
 
+    [Fact]
+    public async Task RealRcloneVerifiesUnalignedMiBFileAndRejectsSameLengthConflict()
+    {
+        var binary = Environment.GetEnvironmentVariable("SLIPMAT_TEST_RCLONE");
+        if (string.IsNullOrEmpty(binary) && !OperatingSystem.IsLinux()) return;
+        Assert.True(Path.IsPathFullyQualified(binary!) && File.Exists(binary));
+        Directory.CreateDirectory(Path.Combine(_sandbox.FullName, "Music"));
+        var provider = new MusicImportProvider(new LocalRunner(binary!, _sandbox.FullName));
+        var payload = new byte[1_146_407];
+        await File.WriteAllBytesAsync(_staged, payload);
+        var digest = Convert.ToHexStringLower(SHA256.HashData(payload));
+        await provider.PublishAsync(Root, Name, _staged, digest, payload.Length, default);
+        Assert.Equal("duplicate", await provider.InspectAsync(Root, Name, digest, payload.Length, default));
+        payload[^1] = 1;
+        var changed = Convert.ToHexStringLower(SHA256.HashData(payload));
+        Assert.Equal("conflict", await provider.InspectAsync(Root, Name, changed, payload.Length, default));
+    }
+
     internal sealed class LocalRunner(string binary, string sandbox) : IRcloneProcessRunner
     {
         public Task<RcloneCommandResult> RunAsync(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken ct)
