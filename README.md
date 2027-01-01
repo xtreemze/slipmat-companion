@@ -112,7 +112,7 @@ Atlas concept/catalog/request routes and streamrip status/search routes do not e
 
 ## Music library management
 
-[Import albums and edit Jellyfin track details](docs/music-library-management.md) from the dashboard. The administrator reviews files before publishing them through a separate add-only rclone operation. Playback stays read-only. Existing objects are preserved. Check the guide for supported profiles, transfer costs and exclusive writer requirements.
+[Import music and edit Jellyfin album or track details](docs/music-library-management.md) from the dashboard. The administrator reviews files before publishing them through a separate add-only rclone operation. Playback stays read-only. Existing objects are preserved. Album edits can survive full metadata refreshes. Enable live album updates with `SLIPMAT_ALBUM_LIVE=1` on the Jellyfin service. Check the guide for supported profiles, transfer costs and exclusive writer requirements.
 
 ## Operator-managed rclone cloud projection
 

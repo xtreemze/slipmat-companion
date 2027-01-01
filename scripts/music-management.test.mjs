@@ -408,6 +408,8 @@ test('album search and revision preview preserve the album ID and omit individua
     assert.equal(field('TrackField').hidden, true);
     assert.equal(field('Track').disabled, true);
     assert.equal(field('TitleLabel').textContent, 'Album title');
+    assert.equal(field('Protection').hidden, false);
+    assert.equal(field('ProtectAlbumEdits').checked, true);
     field('Versions').value = '0';
     field('Versions').handlers.change();
     assert.equal(field('Title').value, 'Previous name');
@@ -419,8 +421,45 @@ test('album search and revision preview preserve the album ID and omit individua
     field('Year').value = '2004';
     await field('Save').click();
     assert.deepEqual(JSON.parse(calls[1].body), { projectionId: 'music', id: 'album', revision: 'v3',
-        title: 'Previous name', track: null, year: 2004, albumEdit: true });
+        title: 'Previous name', track: null, year: 2004, albumEdit: true, protectAlbumEdits: true });
     assert.match(field('Message').textContent, /Saved to Jellyfin/);
+});
+
+test('album protection can be turned off without changing the album, then enabled again', async () => {
+    const { field, calls } = catalogFixture({ id: 'album', title: 'Saved', revision: 'v1', path: 'Folder',
+        year: 2008, protectAlbumEdits: true });
+    field('Kind').value = 'album';
+    field('Kind').handlers.change();
+    field('Query').value = 'Saved';
+    await field('Search').click();
+    field('Results').children[0].click();
+    assert.equal(field('ProtectAlbumEdits').checked, true);
+    field('ProtectAlbumEdits').checked = false;
+    await field('Save').click();
+    assert.deepEqual(JSON.parse(calls[1].body), { projectionId: 'music', id: 'album', revision: 'v1',
+        title: 'Saved', track: null, year: 2008, albumEdit: true, protectAlbumEdits: false });
+    assert.equal(field('ProtectAlbumEdits').checked, false);
+    assert.match(field('Message').textContent, /Future refreshes can replace/);
+    field('ProtectAlbumEdits').checked = true;
+    await field('Save').click();
+    assert.equal(JSON.parse(calls[2].body).protectAlbumEdits, true);
+    assert.match(field('Message').textContent, /Companion will keep/);
+});
+
+test('previewing a snapshot preserves an existing album opt-out', async () => {
+    const { field, calls } = catalogFixture({ id: 'album', title: 'Current', revision: 'v2', path: 'Folder',
+        year: 2005, protectAlbumEdits: false, snapshots: [{ title: 'First', year: 2001, utc: '2026-01-02' }] });
+    field('Kind').value = 'album';
+    field('Kind').handlers.change();
+    field('Query').value = 'Current';
+    await field('Search').click();
+    field('Results').children[0].click();
+    assert.equal(field('ProtectAlbumEdits').checked, false);
+    field('Versions').value = '0';
+    field('Versions').handlers.change();
+    await field('Save').click();
+    assert.equal(JSON.parse(calls[1].body).protectAlbumEdits, false);
+    assert.equal(JSON.parse(calls[1].body).title, 'First');
 });
 
 test('changing catalog type cancels stale search results and invalidates the previous selection', async () => {
@@ -437,6 +476,8 @@ test('changing catalog type cancels stale search results and invalidates the pre
     field('Kind').value = 'track';
     field('Kind').handlers.change();
     assert.equal(field('TrackField').hidden, false);
+    assert.equal(field('Protection').hidden, true);
+    assert.equal(field('ProtectAlbumEdits').disabled, true);
     assert.equal(field('Track').disabled, false);
     assert.equal(field('Fields').hidden, true);
     await field('Save').click();

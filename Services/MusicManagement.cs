@@ -94,7 +94,15 @@ public sealed class MusicManagement : BackgroundService
         if (audio) _pending[(stage.Target.Binding, item)] = item.Utc;
     }
 
-    // One scoped file per edited track. Capture before changing Jellyfin so even a failed
+    // Jellyfin refresh callbacks receive an item ID before the projection is known.
+    // The record is usable only after checking its binding and exact album path.
+    internal MusicAlbumProtection? AlbumProtection(Guid id) =>
+        Read<MusicAlbumProtection>($"album-{id:N}").SingleOrDefault();
+
+    internal void SaveAlbumProtection(Guid id, MusicAlbumProtection? value) =>
+        Save<MusicAlbumProtection>($"album-{id:N}", value is null ? [] : [value]);
+
+    // One scoped file per edited item. Capture before changing Jellyfin so even a failed
     // acknowledgement leaves a recoverable snapshot. Reads see only atomic replacements.
     internal MusicSnapshot[] Snapshots(MusicTarget target, MusicEntry entry, bool capture = false)
     {
