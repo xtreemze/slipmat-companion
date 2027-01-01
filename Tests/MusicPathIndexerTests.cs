@@ -17,7 +17,8 @@ public sealed class MusicPathIndexerTests
     private readonly List<BaseItem> _items = [new Folder { Path = "/music", Id = Guid.NewGuid() }];
     private readonly List<string> _probes = [];
     private readonly MusicPathIndexer _indexer;
-    private int _albumUpdates;
+    private int _albumUpdates, _durationWrites;
+    private bool _failWrite;
     private bool _visible = true, _exists = true, _collision;
     private readonly MusicCatalogTests.FakeProjection _projection;
 
@@ -41,6 +42,45 @@ public sealed class MusicPathIndexerTests
         Assert.Equal(5, _items.Count);
         Assert.Equal(1, _albumUpdates);
         Assert.Equal(["/music/" + Song, "/music/Artist/Album/Second.wav"], _probes);
+    }
+
+    [Fact]
+    public async Task RecountsAlbumAfterEachImportIncludingDiscsWithoutReplacingEditsOrCountingRetries()
+    {
+        Assert.True(await _indexer.IndexAsync(_target, Song, default));
+        var album = Assert.IsType<MusicAlbum>(_items[2]);
+        Assert.Equal(5000, album.RunTimeTicks);
+        album.Name = "Edited album title";
+        _items[3].RunTimeTicks = 9000;
+        Assert.True(await _indexer.IndexAsync(_target, "Artist/Album/Second.wav", default));
+        Assert.Equal(14000, album.RunTimeTicks);
+        const string third = "Artist/Album/Disc 2/Third.flac";
+        Assert.True(await _indexer.IndexAsync(_target, third, default));
+        Assert.Equal(19000, album.RunTimeTicks);
+        var writes = _durationWrites;
+        Assert.True(await _indexer.IndexAsync(_target, third, default));
+        Assert.Equal(writes, _durationWrites);
+        Assert.Equal("Edited album title", album.Name);
+        Assert.Equal(1, _albumUpdates);
+    }
+
+    [Fact]
+    public async Task IncompleteCatalogAndFailedSaveKeepPreviousTotalUntilRetry()
+    {
+        Assert.True(await _indexer.IndexAsync(_target, Song, default));
+        var album = Assert.IsType<MusicAlbum>(_items[2]);
+        _items[3].RunTimeTicks = null;
+        const string second = "Artist/Album/Second.wav";
+        Assert.False(await _indexer.IndexAsync(_target, second, default));
+        Assert.Equal(5000, album.RunTimeTicks);
+        _items[3].RunTimeTicks = 7000;
+        _failWrite = true;
+        await Assert.ThrowsAsync<IOException>(() => _indexer.IndexAsync(_target, second, default));
+        Assert.Equal(5000, album.RunTimeTicks);
+        _failWrite = false;
+        Assert.True(await _indexer.IndexAsync(_target, second, default));
+        Assert.Equal(12000, album.RunTimeTicks);
+        Assert.Equal(2, _probes.Count);
     }
 
     [Fact]
@@ -135,11 +175,24 @@ public sealed class MusicPathIndexerTests
                 track.RunTimeTicks = 5000;
                 _probes.Add(track.Path);
                 return Task.FromResult(ItemUpdateType.None);
+            case "UpdateItemAsync":
+                Assert.Same(_items[2], args[0]);
+                Assert.Same(_items[1], args[1]);
+                Assert.Equal(ItemUpdateType.MetadataImport, args[2]);
+                if (_failWrite) throw new IOException();
+                _durationWrites++;
+                return Task.CompletedTask;
             case "GetItemList":
                 var query = Assert.IsType<InternalItemsQuery>(args[0]);
-                Assert.Equal(_target.Library, query.ParentId);
+
                 Assert.Equal(BaseItemKind.Audio, Assert.Single(query.IncludeItemTypes));
                 Assert.True(query.Recursive);
+                if (query.ParentId == _items[2].Id)
+                {
+                    Assert.Null(query.Limit);
+                    return _items.Where(i => i is Audio && i.Path.StartsWith("/music/Artist/Album/", StringComparison.Ordinal)).ToList();
+                }
+                Assert.Equal(_target.Library, query.ParentId);
                 Assert.Equal(2, query.Limit);
                 return _items.Where(i => _visible && i.Path == query.Path).ToList();
             default: throw new NotSupportedException(method);
