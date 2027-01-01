@@ -1,0 +1,40 @@
+# Music library management
+
+Open the Audio Gateway dashboard as a Jellyfin administrator. Select the saved Music profile and choose **Manage music**. Verify the destination shown by **Check import readiness** before selecting any files.
+
+## Import an album
+
+1. Choose files, choose an album folder or drop either into the dashboard. For a folder named `Album`, set the destination subfolder to `Artist`. For individual tracks, use `Artist/Album`. Check the proposed paths, including capitalization.
+2. Select **Review files**. Companion temporarily copies the files to private server storage and reads supported tags. Review can download existing objects to compare them. It makes no cloud changes.
+3. Review each row. Remove unwanted files or correct the relative paths. For different content at an occupied name, **Keep both** proposes an alternate name. Check it and review again. For a capitalization conflict, match the existing parent folder spelling. A new filename can create a second Jellyfin track.
+4. Pause external writers, sync clients and other administration sessions for this cloud folder. Confirm exclusive access and choose **Import new files**. Keep the dashboard open. Each file is verified separately. Stopping after a file preserves completed uploads.
+5. Check **Verified imports**. After the directory cache interval, Companion requests a Jellyfin refresh for each affected directory. Allow several minutes. If an album is missing, verify the mount is healthy before scanning Music in Jellyfin. Scans may use cloud bandwidth.
+
+**Watch an incoming folder on this device** is optional on browsers with a secure directory picker. It reads a folder while the dashboard is open and visible, checking about every 45 seconds. The selected root name is omitted. Only the files below it are queued. Review and import still need your approval. The browser does not persist the handle in Companion. Stop watching or close the dashboard when done. Use the ordinary folder picker if watching is unavailable.
+
+### File limits
+
+- FLAC, MP3, M4A, Ogg Vorbis, Opus, WAV, JPEG, PNG and timestamped LRC are supported. Include a separate `cover.jpg` for artwork. Playlists, executable files, NFO and hidden paths are excluded.
+- Choose up to 250 files per batch, each up to 256 MiB. Artwork is limited to 16 MiB and 25 megapixels, and LRC to 1 MiB. A proxy may have a lower limit. The server requires Content-Length. Structural checks and tag previews cannot guarantee decodability.
+- Server staging is limited to 512 files and 4 GiB across administrators, with a 512 MiB disk reserve. Reviews expire after two hours or a restart. Clear the selection to discard temporary uploads. A folder watch is limited to 500 entries per check, 16 levels and 2,000 tracked paths per session.
+- The storage view shows server staging space and the logical length of cache files. Sparse files can occupy fewer disk blocks. Large caches can show unknown. Provider quota is separate.
+
+## Correct a track
+
+Open **Edit track details in Jellyfin** and search for a track. Check its displayed relative path, then edit title, track number or release year. Choose **Save to Jellyfin**. If someone changed the item or a scan is running, search again before saving.
+
+To undo a correction, select an earlier value set, check the preview and save. Companion keeps the last ten distinct pre-save snapshots per library and track, including snapshots before an interrupted save. It does not change favorites, rename files, rewrite embedded tags or save sidecars. Jellyfin metadata refreshes can replace catalog edits.
+
+For permanent source edits, prepare a corrected copy locally and import it under a distinct filename. The original remains in the cloud. Alternate cover images are not guaranteed to become primary artwork. Keep a separate backup of new files. A retained migration backup represents the original cutover and does not receive later additions.
+
+## Operator requirements and recovery
+
+- This initial writer supports a saved Linux read-only rclone Music projection backed by a dedicated non-root Jottacloud folder, including compatible Tele2 profiles. Other projection types remain available for playback. Existing server-managed rclone authentication is used. A changed account needs a new remote name.
+- The source and mount must match the saved profile and the exact Jellyfin library. The server checks Linux mount flags, provider readiness and migration custody. Overlapping migrations block publishing, except for completed or rolled-back work and stable promoted libraries still observing or uncertified. This operation grants no certification or retirement authority.
+- The playback mount remains read-only. Imports use a separate direct rclone add operation. The server holds the shared migration journal lease and Companion writer fence and checks the destination again. Rclone cannot guarantee atomic create against an independent concurrent writer. **Only one writer may operate on the cloud folder.**
+- Companion compares SHA-256 at the requested path and checks for case aliases. The dashboard detects repeated audio in the batch. The server also rechecks matching audio from its latest 500 verified receipts for that profile binding. The panel shows the latest 25. This is not a full-library content index. Identical cover art or lyrics can be used in several albums.
+- Companion rechecks staged bytes, uses immutable copy with existing objects skipped and verifies the uploaded bytes by reading them back. Budget for upload and readback. A timeout can leave a new object without a receipt. Review again. Matching objects are skipped. A different object requires inspection or another name. There is no automatic cloud delete, rename, in-place overwrite or album-wide rollback.
+- Refresh requests are coalesced by directory after six minutes without further imports. This queue is in memory. Restarting Jellyfin or changing the profile can require a manual Music scan. A queued refresh does not prove that indexing completed.
+- The service owns the private `music-management` directory under the Companion store. Keep that store outside all media, cache and backup roots. Restrict its permissions to the server account. Receipts and snapshots include paths and metadata. Protect server and reverse-proxy logs because request URLs can contain file names.
+
+Before enabling a new provider or deploying an upgrade, test a disposable profile with synthetic media. Confirm collision handling, failed transfers, refresh, catalog edits and playback before accepting real contributions.

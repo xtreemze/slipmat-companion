@@ -85,6 +85,11 @@ read-only baseline that times the stock Jellyfin query separately from optional 
 | POST | `/Plugins/AudioGateway/livetv/iptv-org/catalog/refresh` | Elevated provider refresh with last-known-good fallback |
 | POST | `/Plugins/AudioGateway/livetv/iptv-org/guide/fetch` | Authenticated bounded XMLTV fetch for catalog-listed guide URLs |
 | POST | `/Plugins/AudioGateway/livetv/iptv-org/refresh` | Elevated refresh of Jellyfin's native Live TV projection |
+| GET | `/Plugins/AudioGateway/music/status` | Elevated Music readiness, storage and verified receipts |
+| POST | `/Plugins/AudioGateway/music/review` | Elevated private staging, tag inspection and conflict review |
+| POST | `/Plugins/AudioGateway/music/import` | Elevated add-only import of a reviewed file with exclusive writer confirmation |
+| POST | `/Plugins/AudioGateway/music/discard` | Discard an elevated session's uncommitted review |
+| GET / POST | `/Plugins/AudioGateway/music/catalog` | Elevated scoped track search and revision-checked catalog corrections |
 | GET | `/Plugins/AudioGateway/cloud/rclone/status` | Elevated sanitized rclone/cloud projection health |
 | GET | `/Plugins/AudioGateway/cloud/rclone/remotes` | Elevated configured-rclone remote descriptors (no credentials) |
 | GET | `/Plugins/AudioGateway/cloud/rclone/browse` | Elevated structured browse of one configured rclone remote |
@@ -104,6 +109,10 @@ read-only baseline that times the stock Jellyfin query separately from optional 
 Podcast routes never accept a user ID parameter. The Jellyfin `Jellyfin-UserId` authentication claim selects the storage namespace for subscription replication; a client payload cannot address another user's subscriptions.
 
 Atlas concept/catalog/request routes and streamrip status/search routes do not exist in the shipping plugin assembly.
+
+## Music library management
+
+[Import albums and edit Jellyfin track details](docs/music-library-management.md) from the dashboard. The administrator reviews files before publishing them through a separate add-only rclone operation. Playback stays read-only. Existing objects are preserved. Check the guide for supported profiles, transfer costs and exclusive writer requirements.
 
 ## Operator-managed rclone cloud projection
 

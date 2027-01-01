@@ -261,6 +261,12 @@ public static class CloudConflictLocalContent
     {
         if (size < 45) return false;
         using var stream = Rewind(fd);
+        return ValidatePng(stream, size, token);
+    }
+
+    internal static bool ValidatePng(Stream stream, long size, CancellationToken token, ulong maxPixels = ulong.MaxValue)
+    {
+        if (size < 45) return false;
         Span<byte> header = stackalloc byte[8];
         Span<byte> imageHeader = stackalloc byte[13];
         Span<byte> expectedCrc = stackalloc byte[4];
@@ -300,7 +306,7 @@ public static class CloudConflictLocalContent
                 var width = BinaryPrimitives.ReadUInt32BigEndian(imageHeader[..4]);
                 var height = BinaryPrimitives.ReadUInt32BigEndian(imageHeader[4..8]);
                 var depth = imageHeader[8]; colorType = imageHeader[9];
-                if (width == 0 || height == 0 || !ValidPngDepth(depth, colorType)
+                if (width == 0 || height == 0 || (ulong)width * height > maxPixels || !ValidPngDepth(depth, colorType)
                     || imageHeader[10] != 0 || imageHeader[11] != 0 || imageHeader[12] > 1) return false;
                 seenHeader = true;
             }
@@ -339,6 +345,12 @@ public static class CloudConflictLocalContent
     {
         if (size < 14) return false;
         using var stream = Rewind(fd);
+        return ValidateJpeg(stream, size, token);
+    }
+
+    internal static bool ValidateJpeg(Stream stream, long size, CancellationToken token, ulong maxPixels = ulong.MaxValue)
+    {
+        if (size < 14) return false;
         Span<byte> frame = stackalloc byte[6];
         if (stream.ReadByte() != 0xff || stream.ReadByte() != 0xd8) return false;
         var seenFrame = false;
@@ -368,7 +380,8 @@ public static class CloudConflictLocalContent
                 if (!Read(stream, frame)) return false;
                 var components = frame[5];
                 if (frame[0] is not (8 or 12 or 16) || frame[1] == 0 && frame[2] == 0
-                    || frame[3] == 0 && frame[4] == 0 || components == 0 || length != 8 + 3 * components) return false;
+                    || frame[3] == 0 && frame[4] == 0 || components == 0 || length != 8 + 3 * components
+                    || (ulong)BinaryPrimitives.ReadUInt16BigEndian(frame[1..]) * BinaryPrimitives.ReadUInt16BigEndian(frame[3..]) > maxPixels) return false;
                 stream.Seek(payload - 6, SeekOrigin.Current);
                 seenFrame = true;
             }

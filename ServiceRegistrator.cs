@@ -41,6 +41,17 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<ICloudLibraryProjection, JellyfinCloudLibraryProjection>();
         serviceCollection.AddSingleton<ICloudMountProbe, LinuxCloudMountProbe>();
         serviceCollection.AddSingleton<CloudProjectionService>();
+        serviceCollection.AddSingleton<IMusicImportProvider, MusicImportProvider>();
+        serviceCollection.AddSingleton<IMusicLibraryTarget, MusicLibraryTarget>();
+        serviceCollection.AddSingleton(services => new MusicManagement(
+            services.GetRequiredService<IMusicLibraryTarget>(),
+            services.GetRequiredService<IMusicImportProvider>(),
+            Configuration.RuntimeSettings.ResolveStoreRoot(services.GetRequiredService<ICloudProjectionConfigurationSource>().GetCurrent()),
+            path => services.GetRequiredService<MediaBrowser.Controller.Library.ILibraryMonitor>().ReportFileSystemChanged(path),
+            TimeProvider.System,
+            services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<MusicManagement>>()));
+        serviceCollection.AddSingleton<IHostedService>(services => services.GetRequiredService<MusicManagement>());
+        serviceCollection.AddSingleton<MusicCatalog>();
         serviceCollection.AddSingleton<CloudPreflightService>();
         serviceCollection.AddSingleton<CloudProjectionStartupReconciler>();
         serviceCollection.AddSingleton<IHostedService>(
