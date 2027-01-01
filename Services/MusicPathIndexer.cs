@@ -41,7 +41,9 @@ internal sealed class MusicPathIndexer(ILibraryManager library, IFileSystem file
             entry = Path.GetDirectoryName(entry)!;
         }
 
-        MusicAlbum? createdAlbum = null;
+        MusicAlbum? enclosingAlbum = null;
+        Folder? albumParent = null;
+        var createdAlbum = false;
         var path = target.Mount;
         foreach (var segment in relativePath.Split('/'))
         {
@@ -62,7 +64,12 @@ internal sealed class MusicPathIndexer(ILibraryManager library, IFileSystem file
             {
                 if (projection.IsScanRunning || library.GetItemById(item.Id) is not null) return false;
                 library.CreateItems([item], parent, ct);
-                if (item is MusicAlbum album) createdAlbum = album;
+            }
+            if (item is MusicAlbum album)
+            {
+                enclosingAlbum = album;
+                albumParent = parent;
+                createdAlbum = missing;
             }
             if (item is Folder folder)
             {
@@ -79,19 +86,51 @@ internal sealed class MusicPathIndexer(ILibraryManager library, IFileSystem file
 
             // Populate the new album's artist links from indexed tracks without fetching
             // providers. Recomputing an existing album can overwrite an edited album title.
-            if (createdAlbum is not null)
-                await providers.RefreshSingleItem(createdAlbum, new MetadataRefreshOptions(directories)
+            if (createdAlbum && enclosingAlbum is not null)
+                await providers.RefreshSingleItem(enclosingAlbum, new MetadataRefreshOptions(directories)
                 {
                     IsAutomated = true, MetadataRefreshMode = MetadataRefreshMode.None,
                     ImageRefreshMode = MetadataRefreshMode.None, ForceSave = true
                 }, ct).ConfigureAwait(false);
 
-            return library.GetItemList(new InternalItemsQuery
+            var matches = library.GetItemList(new InternalItemsQuery
             {
                 ParentId = target.Library, Recursive = true, IncludeItemTypes = [BaseItemKind.Audio],
                 Path = leaf, Limit = 2
-            }) is [Audio visible] && visible.Id == item.Id && visible.Path == leaf;
+            });
+            if (matches is not [Audio visible] || visible.Id != item.Id || visible.Path != leaf) return false;
+            if (enclosingAlbum is null) return true;
+            return await UpdateDurationAsync(enclosingAlbum, albumParent!, visible, ct).ConfigureAwait(false);
         }
         return false;
+    }
+
+    // Recompute from the catalog, including disc subfolders. Adding the incoming duration
+    // to the old value would double count a retried receipt or perpetuate an old total.
+    private async Task<bool> UpdateDurationAsync(MusicAlbum album, Folder parent, Audio imported, CancellationToken ct)
+    {
+        if (projection.IsScanRunning) return false;
+        var tracks = library.GetItemList(new InternalItemsQuery
+        {
+            ParentId = album.Id, Recursive = true, IncludeItemTypes = [BaseItemKind.Audio]
+        });
+        if (!tracks.Any(t => t.Id == imported.Id) || tracks.Any(t => t.RunTimeTicks is null or <= 0))
+            return false;
+
+        var total = tracks.Sum(t => t.RunTimeTicks!.Value);
+        var previous = album.RunTimeTicks;
+        if (previous == total) return true;
+        if (projection.IsScanRunning) return false;
+        album.RunTimeTicks = total;
+        try
+        {
+            await library.UpdateItemAsync(album, parent, ItemUpdateType.MetadataImport, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch
+        {
+            if (album.RunTimeTicks == total) album.RunTimeTicks = previous;
+            throw;
+        }
     }
 }
