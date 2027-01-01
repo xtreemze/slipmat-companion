@@ -166,20 +166,37 @@ public sealed class JellyfinCloudLibraryProjection : ICloudLibraryProjection
             return false;
         }
 
-        options.EnableRealtimeMonitor = false;
-        options.EnableLUFSScan = false;
-        options.EnableChapterImageExtraction = false;
-        options.ExtractChapterImagesDuringLibraryScan = false;
-        options.EnableTrickplayImageExtraction = false;
-        options.ExtractTrickplayImagesDuringLibraryScan = false;
-        options.SaveLocalMetadata = false;
-        options.SaveSubtitlesWithMedia = false;
-        options.SaveLyricsWithMedia = false;
-        options.SaveTrickplayWithMedia = false;
-        DisableEmbeddedAudioImageExtraction(options);
+        // SaveOptions serializes the whole shared object, including runtime-only
+        // saver settings. Never rewrite a compliant, potentially sealed policy.
+        lock (PolicyGate)
+        {
+            if (IsCloudSafe(options)) return true;
 
-        return SaveOptions(folder, options);
+            options.EnableRealtimeMonitor = false;
+            options.EnableLUFSScan = false;
+            options.EnableChapterImageExtraction = false;
+            options.ExtractChapterImagesDuringLibraryScan = false;
+            options.EnableTrickplayImageExtraction = false;
+            options.ExtractTrickplayImagesDuringLibraryScan = false;
+            options.SaveLocalMetadata = false;
+            options.SaveSubtitlesWithMedia = false;
+            options.SaveLyricsWithMedia = false;
+            options.SaveTrickplayWithMedia = false;
+            DisableEmbeddedAudioImageExtraction(options);
+
+            return SaveOptions(folder, options);
+        }
     }
+
+    internal static readonly object PolicyGate = new();
+
+    internal static bool IsCloudSafe(LibraryOptions options) =>
+        !options.EnableRealtimeMonitor && !options.EnableLUFSScan
+        && !options.EnableChapterImageExtraction && !options.ExtractChapterImagesDuringLibraryScan
+        && !options.EnableTrickplayImageExtraction && !options.ExtractTrickplayImagesDuringLibraryScan
+        && !options.SaveLocalMetadata && !options.SaveSubtitlesWithMedia
+        && !options.SaveLyricsWithMedia && !options.SaveTrickplayWithMedia
+        && FindAudioTypeOptions(options)?.ImageFetchers is { Length: 0 };
 
     public bool RestoreScanPolicy(
         string libraryName,
