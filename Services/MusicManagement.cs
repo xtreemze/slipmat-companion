@@ -248,9 +248,14 @@ public sealed class MusicManagement : BackgroundService
         {
             var key = Path.GetFileNameWithoutExtension(file);
             if (key.Length != 64 || !key.All(char.IsAsciiHexDigit)) continue;
-            foreach (var item in Read<MusicRecord>(key))
-                if (item.IndexState == "pending" && !string.IsNullOrEmpty(item.Profile))
-                    _pending[(key, item)] = item.Utc;
+            try
+            {
+                foreach (var item in Read<MusicRecord>(key))
+                    if (item?.IndexState == "pending" && !string.IsNullOrEmpty(item.Profile))
+                        _pending[(key, item)] = item.Utc;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MusicFailure or JsonException)
+            { _logger.LogWarning("Cannot restore pending Music imports from a history file."); }
         }
     }
 

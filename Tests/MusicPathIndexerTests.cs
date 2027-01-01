@@ -17,6 +17,7 @@ public sealed class MusicPathIndexerTests
     private readonly List<BaseItem> _items = [new Folder { Path = "/music", Id = Guid.NewGuid() }];
     private readonly List<string> _probes = [];
     private readonly MusicPathIndexer _indexer;
+    private int _albumUpdates;
     private bool _visible = true, _exists = true, _collision;
     private readonly MusicCatalogTests.FakeProjection _projection;
 
@@ -38,6 +39,7 @@ public sealed class MusicPathIndexerTests
         Assert.True(await _indexer.IndexAsync(_target, "Artist/Album/Second.wav", default));
         Assert.Equal("Edited", _items[3].Name);
         Assert.Equal(5, _items.Count);
+        Assert.Equal(1, _albumUpdates);
         Assert.Equal(["/music/" + Song, "/music/Artist/Album/Second.wav"], _probes);
     }
 
@@ -107,7 +109,7 @@ public sealed class MusicPathIndexerTests
             case "ResolvePath":
                 Assert.Equal(CollectionType.music, args[3]);
                 var info = (FileSystemMetadata)args[0]!;
-                BaseItem item = info.IsDirectory ? new Folder() : new Audio();
+                BaseItem item = !info.IsDirectory ? new Audio() : info.FullName == "/music/Artist/Album" ? new MusicAlbum() : new Folder();
                 item.Path = info.FullName;
                 item.Id = _collision ? _items[0].Id : Guid.NewGuid();
                 item.SetParent((Folder)args[1]!);
@@ -118,10 +120,18 @@ public sealed class MusicPathIndexerTests
                 _items.Add(child);
                 return null;
             case "RefreshSingleItem":
-                var track = Assert.IsType<Audio>(args[0]);
                 var options = Assert.IsType<MetadataRefreshOptions>(args[1]);
                 Assert.False(options.ReplaceAllMetadata);
                 Assert.Equal(MetadataRefreshMode.None, options.ImageRefreshMode);
+                if (args[0] is MusicAlbum album)
+                {
+                    Assert.Equal("/music/Artist/Album", album.Path);
+                    Assert.Equal(MetadataRefreshMode.None, options.MetadataRefreshMode);
+                    Assert.Single(_probes);
+                    _albumUpdates++;
+                    return Task.FromResult(ItemUpdateType.None);
+                }
+                var track = Assert.IsType<Audio>(args[0]);
                 track.RunTimeTicks = 5000;
                 _probes.Add(track.Path);
                 return Task.FromResult(ItemUpdateType.None);

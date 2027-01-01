@@ -41,6 +41,7 @@ internal sealed class MusicPathIndexer(ILibraryManager library, IFileSystem file
             entry = Path.GetDirectoryName(entry)!;
         }
 
+        MusicAlbum? createdAlbum = null;
         var path = target.Mount;
         foreach (var segment in relativePath.Split('/'))
         {
@@ -61,6 +62,7 @@ internal sealed class MusicPathIndexer(ILibraryManager library, IFileSystem file
             {
                 if (projection.IsScanRunning || library.GetItemById(item.Id) is not null) return false;
                 library.CreateItems([item], parent, ct);
+                if (item is MusicAlbum album) createdAlbum = album;
             }
             if (item is Folder folder)
             {
@@ -73,6 +75,15 @@ internal sealed class MusicPathIndexer(ILibraryManager library, IFileSystem file
                 await providers.RefreshSingleItem(item, new MetadataRefreshOptions(directories)
                 {
                     IsAutomated = true, ImageRefreshMode = MetadataRefreshMode.None, ForceSave = true
+                }, ct).ConfigureAwait(false);
+
+            // Populate the new album's artist links from indexed tracks without fetching
+            // providers. Recomputing an existing album can overwrite an edited album title.
+            if (createdAlbum is not null)
+                await providers.RefreshSingleItem(createdAlbum, new MetadataRefreshOptions(directories)
+                {
+                    IsAutomated = true, MetadataRefreshMode = MetadataRefreshMode.None,
+                    ImageRefreshMode = MetadataRefreshMode.None, ForceSave = true
                 }, ct).ConfigureAwait(false);
 
             return library.GetItemList(new InternalItemsQuery
