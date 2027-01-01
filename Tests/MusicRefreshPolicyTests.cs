@@ -1,3 +1,6 @@
+using System.Reflection;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
 using Jellyfin.Plugin.AudioGateway.Services;
 using MediaBrowser.Model.Configuration;
 using Xunit;
@@ -30,7 +33,7 @@ public sealed class MusicRefreshPolicyTests
         var options = Options();
         for (var i = 0; i < 2; i++)
             Assert.True(MusicRefreshPolicy.Apply(options, "/music"));
-        Assert.Equal(["Other"], options.MetadataSavers);
+        Assert.Equal(["Other"], options.MetadataSavers!);
         Assert.Equal(["Nfo"], options.LocalMetadataReaderOrder);
         var album = options.TypeOptions[0];
         Assert.Equal(["Discogs", "MusicBrainz", "TheAudioDB", "VGMdb"], album.MetadataFetchers);
@@ -61,5 +64,37 @@ public sealed class MusicRefreshPolicyTests
         Assert.False(MusicRefreshPolicy.Apply(options, "/music"));
         Assert.Contains("Nfo", options.MetadataSavers!);
         Assert.Contains("Discogs", options.TypeOptions[0].MetadataFetchers);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReconcileDoesNotSaveRuntimeOverridesInEitherStartupOrder(bool overlayFirst)
+    {
+        var options = Options();
+        options.SaveSubtitlesWithMedia = false;
+        JellyfinCloudLibraryProjection.DisableEmbeddedAudioImageExtraction(options);
+        var manager = DispatchProxy.Create<ILibraryManager, CloudMaintenanceAdmissionResolverTests.FakeLibrary>();
+        var fake = (CloudMaintenanceAdmissionResolverTests.FakeLibrary)(object)manager;
+        // No collection item is available for persistence. A save attempt fails the test.
+        fake.Folders = [new VirtualFolderInfo { Name = "Music", ItemId = Guid.NewGuid().ToString("N"),
+            Locations = ["/music"], LibraryOptions = options }];
+        var projection = new JellyfinCloudLibraryProjection(manager);
+        if (!overlayFirst) Assert.True(projection.ApplyCloudSafeScanPolicy("Music", "/music"));
+        Assert.True(MusicRefreshPolicy.Apply(options, "/music"));
+        Assert.True(projection.ApplyCloudSafeScanPolicy("Music", "/music"));
+        Assert.Equal(["Other"], options.MetadataSavers!);
+    }
+
+    [Fact]
+    public void UnsafeOptionsStillRequireReconciliation()
+    {
+        var options = Options();
+        options.SaveSubtitlesWithMedia = false;
+        Assert.False(JellyfinCloudLibraryProjection.IsCloudSafe(options));
+        JellyfinCloudLibraryProjection.DisableEmbeddedAudioImageExtraction(options);
+        Assert.True(JellyfinCloudLibraryProjection.IsCloudSafe(options));
+        options.SaveLyricsWithMedia = true;
+        Assert.False(JellyfinCloudLibraryProjection.IsCloudSafe(options));
     }
 }

@@ -35,7 +35,13 @@ internal sealed class MusicRefreshPolicy(
         if (target is null || target.Profile != profile.Id || target.Mount != profile.ProjectionPath
             || library.GetItemById<CollectionFolder>(target.Library) is not { } folder) return null;
         var options = library.GetLibraryOptions(folder);
-        return Apply(options, target.Mount) ? (folder, options) : null;
+        // Reconciliation may be running concurrently. Only overlay a policy
+        // that is already safe and therefore needs no persisted changes.
+        lock (JellyfinCloudLibraryProjection.PolicyGate)
+        {
+            return JellyfinCloudLibraryProjection.IsCloudSafe(options) && Apply(options, target.Mount)
+                ? (folder, options) : null;
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
