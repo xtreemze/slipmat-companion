@@ -31,6 +31,12 @@ The year field sets Jellyfin’s production year. Clearing it preserves any sepa
 
 For permanent source edits, prepare a corrected copy locally and import it under a distinct filename. The original remains in the cloud. Alternate cover images are not guaranteed to become primary artwork. Keep a separate backup of new files. A retained migration backup represents the original cutover and does not receive later additions.
 
+## Prevent NFO writes on a read-only Music mount
+
+Jellyfin 12.4 can run an explicitly selected NFO saver even with **Save local metadata** turned off. New Music libraries created by Companion start with an empty saver list. For an existing library, set `SLIPMAT_READONLY_MUSIC_PROFILE` to its exact Companion profile ID in the Jellyfin service environment and restart Jellyfin. Use the profile ID shown in the plugin configuration, not the library name. The profile must be enabled, have a single explicit projection path and match its read-only rclone mount. Leave local metadata saving off.
+
+Wait for the server log to report **Read-only Music refresh policy active** before refreshing. Companion removes NFO from the cached saver list for that profile. A missing list becomes an explicit empty list to prevent fallback to global savers. NFO reading, local tags, protected edits and online providers remain enabled according to the library settings. The policy does not save `options.xml` or change the mount. It rechecks the cache every 15 seconds to handle library changes. After changing libraries, allow that interval before refreshing. Avoid saving library settings for a migration with a sealed options file, since Jellyfin can persist the current settings and change the checksum required for boot recovery. Remove the environment setting and restart to return to the on-disk settings.
+
 ## Live album pages in Jellyfin Web 12.4
 
 On the Jellyfin server, enable the integration in the service environment. For systemd, use `systemctl edit jellyfin.service` and add

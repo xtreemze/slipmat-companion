@@ -131,6 +131,9 @@ public sealed class JellyfinCloudLibraryProjection : ICloudLibraryProjection
             SaveTrickplayWithMedia = false,
             PathInfos = [new MediaPathInfo(normalizedPath)],
         };
+        // Avoid Jellyfin's global saver fallback even on the first scan, before a
+        // new read-only Music library has a catalog ID for runtime binding.
+        if (collectionType == CollectionTypeOptions.music) options.MetadataSavers = [];
         DisableEmbeddedAudioImageExtraction(options);
 
         await _libraryManager

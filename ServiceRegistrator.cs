@@ -45,6 +45,11 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<CloudProjectionService>();
         serviceCollection.AddSingleton<IMusicImportProvider, MusicImportProvider>();
         serviceCollection.AddSingleton<IMusicLibraryTarget, MusicLibraryTarget>();
+        if (Environment.GetEnvironmentVariable("SLIPMAT_READONLY_MUSIC_PROFILE") is { Length: > 0 } profile)
+        {
+            serviceCollection.AddSingleton<IHostedService>(services =>
+                ActivatorUtilities.CreateInstance<MusicRefreshPolicy>(services, profile));
+        }
         serviceCollection.AddSingleton<MusicPathIndexer>();
         serviceCollection.AddSingleton(services => new MusicManagement(
             services.GetRequiredService<IMusicLibraryTarget>(),
