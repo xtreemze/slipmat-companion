@@ -18,6 +18,8 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         IServiceCollection serviceCollection,
         IServerApplicationHost applicationHost)
     {
+        if (Environment.GetEnvironmentVariable("SLIPMAT_ALBUM_LIVE") == "1")
+            serviceCollection.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, AlbumWebIntegration>();
         serviceCollection.AddSingleton<SidecarLoader>();
         serviceCollection.AddSingleton<AnalysisArtifactRetentionService>();
         serviceCollection.AddSingleton(_ => new JellyfinAnalysisSubjectFactory(applicationHost));

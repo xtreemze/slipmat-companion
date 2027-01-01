@@ -12,6 +12,7 @@ internal sealed record MusicTarget(string Profile, Guid Library, string Mount, s
 internal interface IMusicLibraryTarget
 {
     Task<MusicTarget> ResolveAsync(string profile, CancellationToken ct);
+    MusicTarget? ResolveCatalog(string profile, string mount) => null;
     Task CheckImportAsync(MusicTarget target, CancellationToken ct);
     Task<T> ExclusiveAsync<T>(MusicTarget target, Func<Task<T>> write, CancellationToken ct);
 }
@@ -32,20 +33,34 @@ internal sealed class MusicLibraryTarget(CloudProjectionService projections, ILi
             || status.SelectedRemoteType != "jottacloud" || string.IsNullOrWhiteSpace(status.RemotePath))
             throw new MusicFailure("unsupported-music-profile");
 
-        var saved = RuntimeSettings.GetCloudLibraries(configuration.GetCurrent()).Single(x => x.Id == profile);
-        var config = RuntimeSettings.ProfileAsLegacyConfiguration(saved);
-        var root = RcloneCliHost.BuildRemoteSpec(status.SelectedRemote, status.RemotePath);
-        if (!saved.Enabled || root != RcloneCliHost.BuildRemoteSpec(saved.RemoteName, saved.RemotePath)
-            || saved.LibraryName != status.LibraryName || root.Contains(','))
+        var saved = SavedProfile(profile);
+        if (saved.LibraryName != status.LibraryName || RcloneCliHost.BuildRemoteSpec(status.SelectedRemote, status.RemotePath)
+            != RcloneCliHost.BuildRemoteSpec(saved.RemoteName, saved.RemotePath))
             throw new MusicFailure("profile-changed");
+        return Bind(saved, status.ProjectionPath);
+    }
+
+    // Refresh providers need the same local identity and read-only ownership checks,
+    // without launching rclone during a library scan.
+    public MusicTarget ResolveCatalog(string profile, string mount) => Bind(SavedProfile(profile), mount);
+
+    private CloudLibraryProfile SavedProfile(string profile) =>
+        RuntimeSettings.GetCloudLibraries(configuration.GetCurrent()).Single(x => x.Id == profile);
+
+    private MusicTarget Bind(CloudLibraryProfile saved, string mount)
+    {
+        var profile = saved.Id;
+        var config = RuntimeSettings.ProfileAsLegacyConfiguration(saved);
+        var root = RcloneCliHost.BuildRemoteSpec(saved.RemoteName, saved.RemotePath);
+        if (!saved.Enabled || root.Contains(',')) throw new MusicFailure("profile-changed");
         if (!OperatingSystem.IsLinux() || !LinuxCloudMountProbe.InspectMountInfo(
-                File.ReadAllLines("/proc/self/mountinfo"), status.ProjectionPath, root, null, requireReadOnly: true).Owned)
+                File.ReadAllLines("/proc/self/mountinfo"), mount, root, null, requireReadOnly: true).Owned)
             throw new MusicFailure("mount-not-read-only");
-        var folder = CloudMaintenanceAdmissionResolver.Resolve(library, status.LibraryName, status.ProjectionPath);
+        var folder = CloudMaintenanceAdmissionResolver.Resolve(library, saved.LibraryName, mount);
         var binding = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { profile, folder.LibraryId, folder.LocalPath, root, saved })));
         return new(profile, folder.LibraryId, folder.LocalPath, root, binding,
-            RuntimeSettings.ResolveCloudCachePath(config, status.SelectedRemote, status.RemotePath),
+            RuntimeSettings.ResolveCloudCachePath(config, saved.RemoteName, saved.RemotePath),
             checked(saved.CacheMaxSizeGiB * 1073741824L));
     }
 

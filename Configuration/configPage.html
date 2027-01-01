@@ -518,7 +518,7 @@
                         </section>
                         <details id="musicCatalogEditor" class="ag-details">
                             <summary>Edit track or album details in Jellyfin</summary>
-                            <p>Changes apply to the Jellyfin catalog only. A metadata refresh can replace them. The file, embedded tags and cloud backup stay unchanged.</p>
+                            <p>Changes apply to the Jellyfin catalog only. Metadata refreshes can replace unprotected values. Files, embedded tags and cloud backups stay unchanged.</p>
                             <div class="selectContainer">
                                 <label class="selectLabel" for="CatalogKind">Edit details for</label>
                                 <select id="CatalogKind" is="emby-select" class="emby-select-withcolor emby-select">
@@ -547,6 +547,15 @@
                                 </div>
                                 <label for="CatalogYear">Release year</label>
                                 <input id="CatalogYear" type="text" inputmode="numeric" maxlength="4" is="emby-input">
+                                <div id="CatalogProtection" hidden>
+                                    <div class="checkboxContainer checkboxContainer-withDescription">
+                                        <label class="emby-checkbox-label">
+                                            <input id="CatalogProtectAlbumEdits" type="checkbox" is="emby-checkbox" aria-describedby="CatalogProtectHelp">
+                                            <span>Keep album title and year after metadata refreshes</span>
+                                        </label>
+                                        <p id="CatalogProtectHelp" class="fieldDescription">Companion reapplies these two values after a refresh. To allow future updates, uncheck this option and save. This leaves the current values in place.</p>
+                                    </div>
+                                </div>
                                 <div class="ag-actions">
                                     <button type="button" id="CatalogSave" class="raised button-submit emby-button">Save to Jellyfin</button>
                                     <button type="button" id="CatalogCancel" class="raised emby-button">Cancel</button>
@@ -1335,7 +1344,6 @@
                 const editor = document.querySelector('#musicCatalogEditor');
                 const field = name => editor.querySelector('#Catalog' + name);
                 const albumMode = () => field('Kind').value === 'album';
-                const albumFlag = () => albumMode() ? { albumEdit: true } : {};
                 let current = null, generation = 0;
                 function reset() {
                     generation++;
@@ -1348,6 +1356,7 @@
                     field('Search').textContent = albumMode() ? 'Search albums' : 'Search tracks';
                     field('TitleLabel').textContent = albumMode() ? 'Album title' : 'Track title';
                     field('AlbumHint').hidden = !albumMode();
+                    field('Protection').hidden = field('ProtectAlbumEdits').disabled = !albumMode();
                     field('TrackField').hidden = field('Track').disabled = albumMode();
                 }
                 field('Kind').addEventListener('change', () => {
@@ -1357,7 +1366,8 @@
                 });
                 async function api(profile, payload) {
                     const url = new URL(ApiClient.getUrl('Plugins/AudioGateway/music/catalog',
-                        payload ? {} : { projectionId: profile, query: field('Query').value.trim(), ...albumFlag() }), location.href);
+                        payload ? {} : { projectionId: profile, query: field('Query').value.trim(),
+                            ...(albumMode() ? { albumEdit: true } : {}) }), location.href);
                     const response = await fetch(url, {
                         method: payload ? 'POST' : 'GET', redirect: 'error', cache: 'no-store',
                         headers: musicHeaders(url, 'application/json'),
@@ -1379,6 +1389,7 @@
                 function select(item) {
                     current = item;
                     field('Path').textContent = item.path;
+                    field('ProtectAlbumEdits').checked = albumMode() && (item.protectAlbumEdits ?? true);
                     preview(item);
                     const versions = field('Versions');
                     versions.replaceChildren(new Option('Current values', ''));
@@ -1444,18 +1455,28 @@
                     const request = ++generation;
                     const profile = CloudActiveProfileId;
                     field('Kind').disabled = field('Search').disabled = field('Save').disabled = true;
+                    field('ProtectAlbumEdits').disabled = true;
                     message.textContent = 'Saving to Jellyfin…';
                     try {
                         const saved = await api(profile, { projectionId: profile, id: current.id,
                             revision: current.revision, title, track: Number(numbers[0]) || null,
-                            year: Number(numbers[1]) || null, ...albumFlag() });
+                            year: Number(numbers[1]) || null,
+                            ...(albumMode() ? { albumEdit: true, protectAlbumEdits: field('ProtectAlbumEdits').checked } : {}) });
                         if (request !== generation) return;
                         select(saved);
                         message.textContent = 'Saved to Jellyfin. Cloud files are unchanged.';
+                        if (albumMode()) {
+                            message.textContent += saved.protectAlbumEdits === true
+                                ? ' Companion will keep this album title and year after refreshes.'
+                                : ' Future refreshes can replace the album title and year.';
+                        }
                     } catch {
                         if (request === generation) message.textContent = 'Save could not be confirmed. Search again to check the latest details.';
                     } finally {
-                        if (request === generation) field('Kind').disabled = field('Search').disabled = field('Save').disabled = false;
+                        if (request === generation) {
+                            field('Kind').disabled = field('Search').disabled = field('Save').disabled = false;
+                            field('ProtectAlbumEdits').disabled = !albumMode();
+                        }
                     }
                 }
                 field('Search').addEventListener('click', search);

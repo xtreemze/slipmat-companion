@@ -7,6 +7,7 @@ using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
@@ -163,6 +164,128 @@ public sealed class MusicCatalogTests : IDisposable
         await Assert.ThrowsAsync<IOException>(() => _catalog.EditAsync(edit with { Revision = before.Revision }, default));
         Assert.Equal(before, MusicCatalog.Describe(_library.Album, _target));
         Assert.Equal(7, _library.Album.IndexNumber);
+    }
+
+    private async Task<MusicEntry> AlbumEntry() =>
+        Assert.Single(await _catalog.SearchAsync(_target.Profile, "Album", default, albumEdit: true));
+
+    private MusicEdit AlbumEdit(MusicEntry album, bool? protect) =>
+        new(_target.Profile, album.Id, album.Revision, "Protected title", null, 2005, true, protect);
+
+    [Theory]
+    [InlineData(2005)]
+    [InlineData(null)]
+    public async Task ProviderRestoresOnlyProtectedFieldsAndRespectsOptOut(int? year)
+    {
+        var provider = new MusicAlbumMetadataProvider(_music);
+        var album = _library.Album;
+        album.LockedFields = [MetadataField.Overview];
+        album.PremiereDate = new DateTime(1999, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var original = await AlbumEntry();
+        Assert.Null(original.ProtectAlbumEdits);
+        var saved = await _catalog.EditAsync(AlbumEdit(original, true) with { Year = year }, default);
+        Assert.True(saved.ProtectAlbumEdits);
+        Assert.True((await AlbumEntry()).ProtectAlbumEdits);
+        album.Name = "Original tag";
+        album.ProductionYear = 1999;
+        Assert.True(provider.HasChanged(album, null!));
+        Assert.Equal(ItemUpdateType.MetadataEdit, await provider.FetchAsync(album, null!, default));
+        Assert.Equal(saved.Title, album.Name);
+        Assert.Equal(year, album.ProductionYear);
+        Assert.Equal(1999, album.PremiereDate?.Year);
+        Assert.Equal(MetadataField.Overview, Assert.Single(album.LockedFields));
+        Assert.False(album.IsLocked);
+        Assert.Equal(90000000, album.RunTimeTicks);
+        Assert.False(provider.HasChanged(album, null!));
+        Assert.Equal(ItemUpdateType.None, await provider.FetchAsync(album, null!, default));
+        Assert.Equal(1, _library.Updates);
+
+        var legacy = await _catalog.EditAsync(AlbumEdit(saved, null) with { Year = year }, default);
+        Assert.True(legacy.ProtectAlbumEdits);
+        var disabled = await _catalog.EditAsync(AlbumEdit(legacy, false) with { Year = year }, default);
+        Assert.False(disabled.ProtectAlbumEdits);
+        Assert.False((await AlbumEntry()).ProtectAlbumEdits);
+        Assert.NotEqual(legacy.Revision, disabled.Revision);
+        await ExpectFailure(AlbumEdit(legacy, true), "catalog-changed");
+        album.Name = "From tags";
+        Assert.Equal(ItemUpdateType.None, await provider.FetchAsync(album, null!, default));
+        Assert.Equal("From tags", album.Name);
+        await ExpectFailure(Edit with { ProtectAlbumEdits = false }, "invalid-edit");
+    }
+
+    [Fact]
+    public async Task ProtectionFollowsScopeAndFailedEditsRestoreThePreviousSetting()
+    {
+        var provider = new MusicAlbumMetadataProvider(_music);
+        var album = _library.Album;
+        var original = await AlbumEntry();
+        _library.FailUpdate = true;
+        await Assert.ThrowsAsync<IOException>(() => _catalog.EditAsync(AlbumEdit(original, true), default));
+        Assert.Equal(original.Revision, (await AlbumEntry()).Revision);
+        Assert.Null(_music.AlbumProtection(album.Id));
+        _library.FailUpdate = false;
+        var saved = await _catalog.EditAsync(AlbumEdit(original, true), default);
+        _library.FailUpdate = true;
+        await Assert.ThrowsAsync<IOException>(() => _catalog.EditAsync(AlbumEdit(saved, false), default));
+        Assert.Equal(saved.Revision, (await AlbumEntry()).Revision);
+
+        album.Name = "Derived title";
+        var protection = Assert.IsType<MusicAlbumProtection>(_music.AlbumProtection(album.Id));
+        foreach (var other in new[]
+        {
+            protection with { Profile = "other" }, protection with { Library = Guid.NewGuid() },
+            protection with { Mount = "/elsewhere" }, protection with { Binding = "changed" },
+            protection with { Id = Guid.NewGuid() }, protection with { Path = "/changed" },
+            protection with { Year = 10000 }, protection with { Title = " " }
+        })
+        {
+            _music.SaveAlbumProtection(album.Id, other);
+            Assert.Equal(ItemUpdateType.None, await provider.FetchAsync(album, null!, default));
+            Assert.Equal("Derived title", album.Name);
+        }
+        _music.SaveAlbumProtection(album.Id, protection);
+        album.IsLocked = true;
+        Assert.False(provider.HasChanged(album, null!));
+        Assert.Equal(ItemUpdateType.None, await provider.FetchAsync(album, null!, default));
+    }
+
+    [Fact]
+    public async Task RefreshRechecksOptOutAfterWaitingForWriteLock()
+    {
+        var provider = new MusicAlbumMetadataProvider(_music);
+        var album = _library.Album;
+        await _catalog.EditAsync(AlbumEdit(await AlbumEntry(), true), default);
+        album.Name = "Tag";
+        await MusicCatalog.WriteLock.WaitAsync();
+        Task<ItemUpdateType> pending;
+        try
+        {
+            pending = provider.FetchAsync(album, null!, default);
+            Assert.False(pending.IsCompleted);
+            _music.SaveAlbumProtection(album.Id, _music.AlbumProtection(album.Id)! with { Enabled = false });
+        }
+        finally { MusicCatalog.WriteLock.Release(); }
+        Assert.Equal(ItemUpdateType.None, await pending);
+        Assert.Equal("Tag", album.Name);
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    [InlineData("[{},{}]")]
+    [InlineData(null)]
+    public async Task BadOrMissingOverrideDoesNotBreakRefresh(string? data)
+    {
+        var provider = new MusicAlbumMetadataProvider(_music);
+        var album = _library.Album;
+        await _catalog.EditAsync(AlbumEdit(await AlbumEntry(), true), default);
+        var path = Path.Combine(_root.FullName, "music-management", $"album-{album.Id:N}.json");
+        if (data is null) File.Delete(path);
+        else File.WriteAllText(path, data);
+        album.Name = "From tags";
+        Assert.False(provider.HasChanged(album, null!));
+        Assert.Equal(ItemUpdateType.None, await provider.FetchAsync(album, null!, default));
+        Assert.Equal("From tags", album.Name);
     }
 
     [Fact]
@@ -342,6 +465,9 @@ public sealed class MusicCatalogTests : IDisposable
 
     private sealed class Target(MusicTarget target) : IMusicLibraryTarget
     {
+        public MusicTarget? ResolveCatalog(string profile, string mount) =>
+            profile == target.Profile && mount == target.Mount ? target : null;
+
         public Task CheckImportAsync(MusicTarget target, CancellationToken ct) => Task.CompletedTask;
 
         public Task<MusicTarget> ResolveAsync(string profile, CancellationToken ct)
