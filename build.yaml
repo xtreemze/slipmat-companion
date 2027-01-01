@@ -1,7 +1,7 @@
 ---
 name: "Audio Gateway"
 guid: "d3a2b1c0-e4f5-6789-abcd-ef0123456789"
-version: "0.5.2.19"
+version: "0.5.2.20"
 targetAbi: "12.4.0.0"
 framework: "net10.0"
 overview: "Optional Jellyfin companion that accelerates and enriches Slipmat."
@@ -15,4 +15,4 @@ category: "General"
 owner: "xtreemze"
 artifacts:
 - "Jellyfin.Plugin.AudioGateway.dll"
-changelog: "Edit album titles and years with revision checks and restore earlier values. Optional Jellyfin Web integration updates open albums after imports."
+changelog: "Prevent rclone readback limit rounding from rejecting verified Music imports. Preserve exact file size and SHA-256 checks."
