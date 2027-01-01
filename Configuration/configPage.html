@@ -204,6 +204,42 @@
             box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.55);
         }
 
+        #AudioGatewayConfigPage #MusicManagement {
+            overflow-wrap: anywhere;
+        }
+
+        #AudioGatewayConfigPage #musicCatalogEditor [hidden],
+        #AudioGatewayConfigPage #MusicManagement [hidden] { display: none; }
+
+        #AudioGatewayConfigPage #MusicBatch {
+            border: 0;
+            min-width: 0;
+            padding: 0;
+            margin: 0;
+        }
+
+        #AudioGatewayConfigPage #MusicDrop {
+            margin: 0.6rem 0 1rem;
+            padding: 1.1rem;
+            border: 2px dashed rgba(128, 128, 128, 0.65);
+            border-radius: 0.65rem;
+        }
+
+        #AudioGatewayConfigPage #MusicDrop[data-drag] { border-color: currentColor; }
+
+        #AudioGatewayConfigPage #musicCatalogEditor input,
+        #AudioGatewayConfigPage #MusicRows input,
+        #AudioGatewayConfigPage #MusicPrefix {
+            box-sizing: border-box;
+            width: 100%;
+            min-height: 2.75rem;
+        }
+
+        #AudioGatewayConfigPage #MusicProgress:not(:empty) {
+            margin: 0.9rem 0;
+            font-weight: 600;
+        }
+
         #AudioGatewayConfigPage .ag-savebar {
             margin-top: 1.5rem;
             padding-top: 1rem;
@@ -241,6 +277,12 @@
                             Configure optional server-side analysis and cloud VFS libraries. Live TV channel discovery and playback belong in Slipmat; Jellyfin-only publication is available under advanced settings.
                             Slipmat playback remains functional when these accelerators are unavailable.
                         </p>
+                        <div class="ag-actions">
+                            <button id="MusicJump" type="button" class="raised emby-button" is="emby-button" aria-controls="MusicManagement">
+                                <span>Manage music</span>
+                            </button>
+                            <span class="fieldDescription">Import albums and edit Jellyfin track details.</span>
+                        </div>
                     </header>
                     <div class="verticalSection ag-section" role="region" aria-labelledby="AgInstallationTitle">
                         <h3 id="AgInstallationTitle" class="sectionTitle">Installation</h3>
@@ -411,6 +453,96 @@
                                 <span>Remove profile</span>
                             </button>
                         </div>
+
+                        <section id="MusicManagement" class="verticalSection ag-subsection" aria-labelledby="MusicTitle">
+                            <h4 id="MusicTitle" class="sectionTitle">Music library management</h4>
+                            <p>Add files to the saved cloud Music folder. Companion leaves existing files in place and keeps playback read-only.</p>
+                            <div class="ag-actions">
+                                <button type="button" class="raised emby-button" is="emby-button" id="MusicCheck">Check import readiness</button>
+                                <span id="MusicHealth" role="status">Check the destination before choosing files.</span>
+                            </div>
+                            <details id="MusicIncoming" class="ag-details">
+                                <summary>Watch an incoming folder on this device</summary>
+                                <p>Queue files from a small folder and its subfolders every 45 seconds while this dashboard is visible. The incoming folder name is omitted. Companion requests read access for this session and saves no folder handle.</p>
+                                <p>Files stay on your device until you choose Review. Import still requires confirmation. Closing this section stops watching and leaves selected files in the list.</p>
+                                <div class="ag-actions">
+                                    <button type="button" class="raised emby-button" is="emby-button" id="MusicWatchStart" disabled>Choose folder and start</button>
+                                    <button type="button" class="raised emby-button" is="emby-button" id="MusicWatchStop" hidden>Stop watching</button>
+                                </div>
+                                <p id="MusicWatchStatus" role="status"></p>
+                            </details>
+                            <fieldset id="MusicBatch" disabled>
+                                <legend>New music</legend>
+                                <div id="MusicDrop">
+                                    <strong>Drop files or an album folder here</strong>
+                                    <div class="ag-actions">
+                                        <button type="button" class="raised emby-button" is="emby-button" id="MusicChoose">Choose files</button>
+                                        <input hidden type="file" id="MusicFiles" multiple aria-label="Music files" accept=".flac,.mp3,.m4a,.ogg,.opus,.wav,.jpg,.jpeg,.png,.lrc">
+                                        <button type="button" class="raised emby-button" is="emby-button" id="MusicChooseFolder">Choose folder</button>
+                                        <input hidden type="file" id="MusicFolder" multiple webkitdirectory aria-label="Music folder">
+                                    </div>
+                                    <div class="fieldDescription">FLAC, MP3, M4A, OGG, Opus, WAV, JPEG, PNG and LRC. Up to 250 files, 256 MiB each and 4 GiB total. Include cover.jpg for album art.</div>
+                                </div>
+                                <label class="inputLabel inputLabelUnfocused" for="MusicPrefix">Destination subfolder (optional)</label>
+                                <input id="MusicPrefix" type="text" is="emby-input" placeholder="Artist/Album" autocomplete="off" aria-describedby="MusicHint">
+                                <div id="MusicHint" class="fieldDescription">Use / between folders. Selected folders include their name. Check spelling and capitalization to keep Jellyfin links stable.</div>
+                                <div id="MusicRows" class="ag-list" role="list" aria-label="Proposed imports" hidden></div>
+                                <div class="ag-actions">
+                                    <button type="button" class="raised emby-button" is="emby-button" id="MusicReview" disabled>Review files</button>
+                                    <button type="button" class="raised emby-button" is="emby-button" id="MusicClear" disabled>Clear selection</button>
+                                </div>
+                                <div class="fieldDescription">Review temporarily uploads files to this server for validation and comparison. Comparisons can download matching cloud files. Reviews expire after two hours. Keep this page open until the import finishes.</div>
+                                <div id="MusicConfirm" hidden>
+                                    <p id="MusicSummary"></p>
+                                    <label class="emby-checkbox-label">
+                                        <input type="checkbox" is="emby-checkbox" id="MusicExclusive">
+                                        <span>Only Companion will write to this cloud folder during import. Other uploads and sync clients are paused.</span>
+                                    </label>
+                                    <div class="ag-actions">
+                                        <button type="button" class="raised button-submit emby-button" is="emby-button" id="MusicImport" disabled>Import new files</button>
+                                    </div>
+                                </div>
+                            </fieldset>
+                            <div id="MusicProgress" role="status" aria-live="polite"></div>
+                            <button type="button" id="MusicPause" is="emby-button" class="raised emby-button" hidden>Stop after this file</button>
+                            <details class="ag-details">
+                                <summary>Verified imports</summary>
+                                <div id="MusicHistory" class="ag-list" role="list" aria-label="Recent verified imports"></div>
+                                <p class="fieldDescription">Check readiness to refresh history. The VFS cache reports logical file sizes. Keep a separate backup of new music. The original rollback copy does not receive imports.</p>
+                            </details>
+                            <details class="ag-details">
+                                <summary>Updating tags, artwork and audio</summary>
+                                <p>For a permanent change, edit a copy locally, then import it under a new name. Both versions will remain in the library. An alternate artwork filename may not become the primary cover.</p>
+                                <p>After import, allow a few minutes for the cloud listing to refresh. If an album is missing, scan the Music library in Jellyfin. Scans can use cloud bandwidth.</p>
+                            </details>
+                        </section>
+                        <details id="musicCatalogEditor" class="ag-details">
+                            <summary>Edit track details in Jellyfin</summary>
+                            <p>Changes apply to the Jellyfin catalog only. A metadata refresh can replace them. The file, embedded tags and cloud backup stay unchanged.</p>
+                            <label for="CatalogQuery">Find a track in this library</label>
+                            <input type="search" is="emby-input" id="CatalogQuery" maxlength="120" placeholder="Enter at least two characters">
+                            <button id="CatalogSearch" type="button" class="raised emby-button">Search tracks</button>
+                            <p id="CatalogMessage" role="status"></p>
+                            <div id="CatalogResults" class="ag-list"></div>
+                            <div id="CatalogFields" hidden>
+                                <div id="CatalogPrior" hidden>
+                                    <label for="CatalogVersions">Earlier catalog values</label>
+                                    <select id="CatalogVersions" is="emby-select" style="max-width:100%"></select>
+                                    <p class="fieldDescription">Preview a previous title, track number and year. Save to Jellyfin to restore them.</p>
+                                </div>
+                                <p id="CatalogPath" style="overflow-wrap:anywhere"></p>
+                                <label for="CatalogTitle">Track title</label>
+                                <input id="CatalogTitle" type="text" is="emby-input" maxlength="256">
+                                <label for="CatalogTrack">Track number</label>
+                                <input id="CatalogTrack" type="text" inputmode="numeric" maxlength="4" is="emby-input">
+                                <label for="CatalogYear">Release year</label>
+                                <input id="CatalogYear" type="text" inputmode="numeric" maxlength="4" is="emby-input">
+                                <div class="ag-actions">
+                                    <button type="button" id="CatalogSave" class="raised button-submit emby-button">Save to Jellyfin</button>
+                                    <button type="button" id="CatalogCancel" class="raised emby-button">Cancel</button>
+                                </div>
+                            </div>
+                        </details>
 
                         <div class="checkboxContainer checkboxContainer-withDescription">
                             <label class="emby-checkbox-label">
@@ -1179,7 +1311,625 @@
                 renderCloudProfileSelect();
             }
 
+            // Match the host's session format, including its client/device identity.
+            function musicHeaders(url, contentType) {
+                if (url.origin !== new URL(ApiClient.serverAddress(), location.href).origin ||
+                    !['https:', 'http:'].includes(url.protocol)) throw new Error('invalid-server');
+                const headers = contentType ? { 'Content-Type': contentType } : {};
+                ApiClient.setRequestHeaders(headers);
+                if (!headers.Authorization) throw new Error('invalid-session');
+                return headers;
+            }
+
+            var MusicCatalog = (function() {
+                const editor = document.querySelector('#musicCatalogEditor');
+                const field = name => editor.querySelector('#Catalog' + name);
+                let current = null, generation = 0;
+                function reset() {
+                    generation++;
+                    current = null;
+                    field('Fields').hidden = true;
+                    field('Results').replaceChildren();
+                    field('Search').disabled = field('Save').disabled = false;
+                    field('Query').value = field('Message').textContent = '';
+                }
+                async function api(profile, payload) {
+                    const url = new URL(ApiClient.getUrl('Plugins/AudioGateway/music/catalog',
+                        payload ? {} : { projectionId: profile, query: field('Query').value.trim() }), location.href);
+                    const response = await fetch(url, {
+                        method: payload ? 'POST' : 'GET', redirect: 'error', cache: 'no-store',
+                        headers: musicHeaders(url, 'application/json'),
+                        body: payload ? JSON.stringify(payload) : undefined
+                    });
+                    if (!response.ok) throw new Error();
+                    return response.json();
+                }
+                function preview(item) {
+                    field('Title').value = item.title;
+                    field('Track').value = String(item.track ?? '');
+                    field('Year').value = String(item.year ?? '');
+                }
+                field('Versions').addEventListener('change', () => {
+                    const value = field('Versions').value;
+                    preview(value ? current.snapshots[Number(value)] : current);
+                    field('Message').textContent = value ? 'Previewing earlier values. Save to apply.' : '';
+                });
+                function select(item) {
+                    current = item;
+                    field('Path').textContent = item.path;
+                    preview(item);
+                    const versions = field('Versions');
+                    versions.replaceChildren(new Option('Current values', ''));
+                    field('Prior').hidden = !item.snapshots?.length;
+                    (item.snapshots || []).forEach((entry, index) => {
+                        versions.append(new Option(new Date(entry.utc).toLocaleString() + ' · ' + entry.title, String(index)));
+                    });
+                    field('Results').replaceChildren();
+                    field('Fields').hidden = false;
+                    field('Message').textContent = '';
+                    field('Title').focus();
+                }
+                async function search() {
+                    if (field('Search').disabled) return;
+                    const profile = CloudActiveProfileId;
+                    const message = field('Message');
+                    if (!profile || !CloudPersistedProfileIds.has(profile)) {
+                        message.textContent = 'Select a saved Music library first.';
+                        return;
+                    }
+                    if (field('Query').value.trim().length < 2) {
+                        message.textContent = 'Enter at least two characters.';
+                        return;
+                    }
+                    const request = ++generation;
+                    field('Fields').hidden = true;
+                    field('Results').replaceChildren();
+                    field('Search').disabled = true;
+                    message.textContent = 'Finding tracks…';
+                    try {
+                        const items = await api(profile);
+                        if (generation !== request) return;
+                        message.textContent = items.length ? 'Select a track to edit. Showing up to 30 matches.' : 'No matching tracks.';
+                        for (const item of items) {
+                            const button = document.createElement('button');
+                            button.type = 'button';
+                            button.className = 'ag-result-row emby-button';
+                            button.style.cssText = 'text-align:left;white-space:normal;overflow-wrap:anywhere;max-width:100%';
+                            button.textContent = [item.title, item.artist, item.album, item.path].filter(Boolean).join(' · ');
+                            button.addEventListener('click', () => select(item));
+                            field('Results').append(button);
+                        }
+                    } catch {
+                        if (request === generation) message.textContent = 'Search unavailable. Check the saved library and cloud connection.';
+                    } finally {
+                        if (request === generation) field('Search').disabled = false;
+                    }
+                }
+                async function save() {
+                    if (!current || field('Save').disabled) return;
+                    const message = field('Message');
+                    const title = field('Title').value.trim();
+                    const numbers = [field('Track').value.trim(), field('Year').value.trim()];
+                    if (!title || numbers.some(x => x && (!/^[0-9]{1,4}$/.test(x) || !Number(x)))) {
+                        message.textContent = 'Enter a title. Use numbers from 1 to 9999 or leave optional fields empty.';
+                        return;
+                    }
+                    const request = ++generation;
+                    const profile = CloudActiveProfileId;
+                    field('Search').disabled = field('Save').disabled = true;
+                    message.textContent = 'Saving to Jellyfin…';
+                    try {
+                        const saved = await api(profile, { projectionId: profile, id: current.id,
+                            revision: current.revision, title, track: Number(numbers[0]) || null, year: Number(numbers[1]) || null });
+                        if (request !== generation) return;
+                        select(saved);
+                        message.textContent = 'Saved to Jellyfin. Cloud files are unchanged.';
+                    } catch {
+                        if (request === generation) message.textContent = 'Save could not be confirmed. Search again to check the latest details.';
+                    } finally {
+                        if (request === generation) field('Search').disabled = field('Save').disabled = false;
+                    }
+                }
+                field('Search').addEventListener('click', search);
+                field('Cancel').addEventListener('click', reset);
+                field('Save').addEventListener('click', save);
+                editor.addEventListener('keydown', event => {
+                    if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
+                        event.preventDefault();
+                        if (event.target === field('Query')) search();
+                    }
+                });
+                return { reset };
+            })();
+
+            // Keep the review queue local to a single saved profile and discard stale responses.
+            var MusicManagement = (function() {
+                const panel = document.querySelector('#MusicManagement');
+                const field = name => panel.querySelector('#Music' + name);
+                const read = (object, key) => object?.[key] ?? object?.[key[0].toUpperCase() + key.slice(1)];
+                const bytes = value => Number.isFinite(value) && value >= 0
+                    ? (value >= 1073741824 ? (value / 1073741824).toFixed(2) + ' GiB' : (value / 1048576).toFixed(2) + ' MiB')
+                    : 'unknown';
+                const messages = new Map([
+                    ['profile-changed', 'Saved destination changed. Check readiness and review again.'],
+                    ['review-expired', 'Review expired. Review this file again.'],
+                    ['staging-full', 'Server staging area is full. Clear unused reviews or try a smaller batch.'],
+                    ['mount-not-read-only', 'Import blocked. Check the read-only mount for this profile.'],
+                    ['remote-authentication-required', 'Reconnect the saved rclone remote on the server, then check readiness again.'],
+                    ['mount-not-ready', 'Enable and mount this profile, then check readiness again.'],
+                    ['unsupported-music-profile', 'Choose a supported Music profile with its own cloud folder. Check the import guide for provider support.'],
+                    ['invalid-size', 'File must be between 1 byte and 256 MiB. Check the proxy upload limit.'],
+                    ['music-invalid-path', 'Check folder names, spaces and special characters.'],
+                    ['music-unsupported-type', 'Unsupported file type.'],
+                    ['music-invalid-content', 'File contents could not be validated. Check the original.'],
+                    ['migration-active', 'Wait for migration to finish before importing.'],
+                    ['writer-busy', 'Another operation is writing. Try again when it finishes.'],
+                    ['provider-failed', 'Check the cloud connection and rclone sign-in, then review again.'],
+                    ['exclusive-writer-required', 'Pause other cloud writers before importing.']
+                ]);
+                const notice = message => { field('Progress').textContent = message; };
+                let rows = [], destination = '', binding = '', busy = false, paused = false, generation = 0;
+                const newRows = () => rows.filter(row => row.state === 'new');
+                const target = row => [field('Prefix').value.replace(/\/+$/, ''), row.path].filter(Boolean).join('/').normalize('NFC');
+
+                async function request(action, params, file) {
+                    // ApiClient.ajax encodes non-string bodies as form data. Send the original bytes instead.
+                    const url = new URL(ApiClient.getUrl('Plugins/AudioGateway/music/' + action, params), location.href);
+                    const response = await fetch(url, {
+                        method: action === 'status' ? 'GET' : 'POST',
+                        headers: musicHeaders(url, file ? 'application/octet-stream' : null),
+                        body: file, redirect: 'error', cache: 'no-store'
+                    });
+                    if (response.status === 413) throw new Error('invalid-size');
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(read(data, 'code') || 'request-failed');
+                    return data;
+                }
+
+                function discard(row) {
+                    if (row.reviewId) request('discard', { reviewId: row.reviewId }).catch(() => {});
+                    row.reviewId = null;
+                }
+
+                function update() {
+                    const pending = rows.filter(row => !row.state || row.state === 'error');
+                    const candidates = newRows();
+                    const fresh = candidates.length;
+                    const audio = new Map();
+                    let repeated = '';
+                    for (const row of candidates) {
+                        if (!/\.(flac|mp3|m4a|ogg|opus|wav)$/i.test(row.path)) continue;
+                        if (audio.has(row.sha256)) {
+                            repeated = 'Same audio file selected twice. Remove either ' + audio.get(row.sha256) + ' or ' + row.path + '.';
+                            break;
+                        }
+                        audio.set(row.sha256, row.path);
+                    }
+                    field('WatchStart').disabled = !canWatch || !!watcher || busy || !binding;
+                    field('Check').disabled = busy || !CloudPersistedProfileIds.has(CloudActiveProfileId);
+                    field('Batch').disabled = busy || !binding;
+                    field('Rows').hidden = !rows.length;
+                    field('Review').disabled = !pending.length;
+                    field('Review').textContent = pending.some(row => row.state === 'error') ? 'Retry review' : 'Review files';
+                    field('Clear').disabled = !rows.length;
+                    field('Confirm').hidden = !fresh || pending.length > 0;
+                    field('Import').disabled = !!repeated || !fresh || !!pending.length || !field('Exclusive').checked;
+                    field('Summary').textContent = repeated || 'Add ' + fresh + (fresh === 1 ? ' file to ' : ' files to ') +
+                        destination + '. Skipping ' + (rows.length - fresh) + '. Existing versions stay in place.';
+                    field('Prefix').disabled = rows.some(row => row.state === 'imported');
+                }
+
+                function invalidate(row) {
+                    discard(row);
+                    row.state = '';
+                    row.info.textContent = bytes(row.file.size) + ' · Needs review';
+                    field('Exclusive').checked = false;
+                    notice('');
+                    update();
+                }
+
+                function render() {
+                    const list = field('Rows');
+                    list.replaceChildren();
+                    rows.forEach(row => {
+                        const container = document.createElement('div');
+                        container.className = 'ag-result-row';
+                        container.setAttribute('role', 'listitem');
+                        const label = document.createElement('label');
+                        label.textContent = row.file.name + ' → Relative path';
+                        const input = document.createElement('input');
+                        input.className = 'emby-input';
+                        input.type = 'text';
+                        input.value = row.path;
+                        input.disabled = row.state === 'imported';
+                        input.addEventListener('input', () => {
+                            row.path = input.value.normalize('NFC');
+                            if (row.state === 'conflict') container.lastElementChild.hidden = true;
+                            invalidate(row);
+                        });
+                        label.append(input);
+                        const remove = document.createElement('button');
+                        remove.type = 'button';
+                        remove.className = 'raised emby-button';
+                        remove.textContent = 'Remove from list';
+                        remove.setAttribute('aria-label', 'Remove ' + row.file.name + ' from list');
+                        remove.addEventListener('click', () => {
+                            discard(row);
+                            rows = rows.filter(entry => entry !== row);
+                            field('Exclusive').checked = false;
+                            render();
+                            field('Choose').focus();
+                        });
+                        container.append(label, row.info, remove);
+                        if (row.state === 'conflict') {
+                            const alternate = document.createElement('button');
+                            alternate.type = 'button';
+                            alternate.className = 'raised emby-button';
+                            alternate.textContent = 'Keep both';
+                            alternate.setAttribute('aria-label', 'Keep both versions of ' + row.file.name);
+                            alternate.addEventListener('click', () => {
+                                if (row.state !== 'conflict') return;
+                                row.path = row.path.replace(/(\.[^./]+)$/, ' (alternate)$1');
+                                input.value = row.path;
+                                alternate.hidden = true;
+                                invalidate(row);
+                                input.focus();
+                                notice('Check the new filename, then review again. The cloud original stays in place.');
+                            });
+                            container.append(alternate);
+                        }
+                        list.append(container);
+                    });
+                    update();
+                }
+
+                function clear() {
+                    rows.forEach(discard);
+                    rows = [];
+                    field('Prefix').value = '';
+                    field('Exclusive').checked = false;
+                    notice('');
+                    render();
+                }
+
+                function reset() {
+                    generation++;
+                    busy = false;
+                    binding = '';
+                    stopWatch('Check import readiness before starting.');
+                    field('Pause').hidden = true;
+                    field('History').replaceChildren();
+                    field('Health').textContent = CloudPersistedProfileIds.has(CloudActiveProfileId)
+                        ? 'Check the saved destination before choosing files.' : 'Save a Music profile first.';
+                    clear();
+                }
+
+                async function check() {
+                    if (busy || !CloudPersistedProfileIds.has(CloudActiveProfileId)) return;
+                    const run = generation;
+                    busy = true;
+                    field('Health').textContent = 'Checking saved destination…';
+                    update();
+                    try {
+                        const data = await request('status', { projectionId: CloudActiveProfileId });
+                        if (run !== generation) return;
+                        const next = read(data, 'binding');
+                        const ready = read(data, 'ready') === true && next && read(data, 'destination');
+                        if (watcher && (!ready || next !== binding)) leave();
+                        if (rows.length && next !== binding) clear();
+                        if (ready && !binding && canWatch) field('WatchStatus').textContent = 'Choose a folder to start.';
+                        binding = ready ? next : '';
+                        destination = read(data, 'destination') || '';
+                        field('Health').textContent = (ready ? 'Ready · ' + destination :
+                            messages.get(read(data, 'code')) || 'Unavailable. Check the saved Music profile and cloud connection.') +
+                            ' · Server free ' + bytes(read(data, 'freeBytes')) + ' · Staged ' + bytes(read(data, 'stagedBytes')) +
+                            ' · VFS cache logical size ' + bytes(read(data, 'cacheUsedBytes')) + ' · Cache target ' + bytes(read(data, 'cacheLimitBytes'));
+                        const history = field('History');
+                        history.replaceChildren();
+                        for (const entry of read(data, 'history') || []) {
+                            const item = document.createElement('div');
+                            item.className = 'ag-result-row';
+                            item.setAttribute('role', 'listitem');
+                            item.textContent = read(entry, 'path') + ' · ' + new Date(read(entry, 'utc')).toLocaleString() +
+                                ' · SHA-256 ' + read(entry, 'sha256');
+                            history.append(item);
+                        }
+                        if (!history.childElementCount) history.textContent = 'No verified imports yet.';
+                    } catch (error) {
+                        if (run !== generation) return;
+                        binding = '';
+                        if (watcher) leave();
+                        field('History').replaceChildren();
+                        field('Health').textContent = messages.get(error.message) || 'Check your administrator session and cloud settings, then retry.';
+                    } finally {
+                        if (run === generation) {
+                            busy = false;
+                            update();
+                        }
+                    }
+                }
+
+                async function collect(entries) {
+                    const files = [];
+                    async function visit(entry, depth) {
+                        if (depth > 16 || files.length >= 250) throw new Error('folder-limit');
+                        if (entry.isFile) {
+                            const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+                            files.push({ file, path: entry.fullPath.slice(1) });
+                        } else {
+                            const reader = entry.createReader();
+                            for (;;) {
+                                const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+                                if (!batch.length) break;
+                                for (const child of batch) await visit(child, depth + 1);
+                            }
+                        }
+                    }
+                    for (const entry of entries) await visit(entry, 1);
+                    return files;
+                }
+
+                const supported = path => /\.(flac|mp3|m4a|ogg|opus|wav|jpe?g|png|lrc)$/i.test(path);
+                const withinLimit = file => file.size > 0 && file.size <= 256 * 1048576;
+                function enqueue(items) {
+                    if (rows.length + items.length > 250 ||
+                        [...rows, ...items].reduce((sum, row) => sum + row.file.size, 0) > 4 * 1073741824) return false;
+                    if (!items.length) return true;
+                    field('Exclusive').checked = false;
+                    for (const { file, path } of items) {
+                        const info = document.createElement('div');
+                        info.textContent = bytes(file.size) + ' · Needs review';
+                        rows.push({ file, path: path.normalize('NFC'), info });
+                    }
+                    render();
+                    return true;
+                }
+
+                // Browser-only, read-only intake. No handle or permission is saved by Companion.
+                const canWatch = typeof globalThis.showDirectoryPicker === 'function';
+                let watcher = null;
+                function stopWatch(message) {
+                    if (watcher) {
+                        clearTimeout(watcher.timer);
+                        globalThis.removeEventListener('pagehide', leave);
+                        watcher = null;
+                    }
+                    field('WatchStart').disabled = !canWatch || busy || !binding;
+                    field('WatchStop').hidden = true;
+                    field('WatchStatus').textContent = canWatch ? message :
+                        'Folder watching is unavailable here. Use Choose folder, or open this dashboard in a supported browser over HTTPS.';
+                }
+
+                function leave() { stopWatch('Folder watching stopped.'); }
+
+                async function poll(watch) {
+                    if (watch !== watcher) return;
+                    if (!panel.isConnected || !binding) return leave();
+                    const next = () => { watch.timer = setTimeout(() => poll(watch), 45000); };
+                    const interrupted = () => busy || document.hidden || watch !== watcher ||
+                        field('Rows').contains(document.activeElement);
+                    if (interrupted()) return next();
+                    watch.timer = setTimeout(() => stopWatch('Scan timed out. Choose a smaller folder.'), 15000);
+                    const items = [];
+                    let visited = 0, skipped = 0;
+                    async function scan(folder, prefix, depth) {
+                        for await (const entry of folder.values()) {
+                            if (interrupted()) return;
+                            if (++visited > 500 || depth > 16) throw new RangeError();
+                            if (entry.name.startsWith('.')) continue;
+                            const path = (prefix + entry.name).normalize('NFC');
+                            if (entry.kind === 'directory') {
+                                await scan(entry, path + '/', depth + 1);
+                            } else if (supported(path)) {
+                                const file = await entry.getFile();
+                                if (!withinLimit(file)) { skipped++; continue; }
+                                const stamp = file.size + '/' + file.lastModified;
+                                if (watch.seen.get(path) !== stamp) items.push({ file, path, stamp });
+                            }
+                        }
+                    }
+                    try {
+                        await scan(watch.folder, '', 1);
+                        if (watch !== watcher) return;
+                        if (!panel.isConnected || !binding) return leave();
+                        clearTimeout(watch.timer);
+                        if (interrupted()) return next();
+                        const arrivals = items.filter(item => !rows.some(row => row.path === item.path));
+                        if (!enqueue(arrivals)) return stopWatch('Stopped at the batch limit. Finish the current selection or choose a smaller folder.');
+                        for (const item of arrivals) watch.seen.set(item.path, item.stamp);
+                        if (watch.seen.size >= 2000) return stopWatch('Session limit reached. Choose a new incoming folder.');
+                        field('WatchStatus').textContent = 'Watching ' + watch.folder.name + ' · ' + watch.seen.size +
+                            ' queued this session.' + (skipped ? ' Skipped ' + skipped + ' empty or oversize files.' : '') +
+                            (arrivals.length < items.length ? ' Some paths are already in the list.' : '');
+                        next();
+                    } catch (error) {
+                        if (watch === watcher) stopWatch(error instanceof RangeError ?
+                            'Stopped. Choose a smaller folder with at most 500 entries and 16 levels.' :
+                            'Cannot read this folder. Check access and choose it again.');
+                    }
+                }
+
+                field('WatchStart').addEventListener('click', async () => {
+                    if (!canWatch || watcher || busy || !binding) return;
+                    const watch = watcher = { seen: new Map() };
+                    field('WatchStart').disabled = true;
+                    field('WatchStop').hidden = false;
+                    globalThis.addEventListener('pagehide', leave);
+                    try {
+                        watch.folder = await globalThis.showDirectoryPicker({ mode: 'read' });
+                        if (watch !== watcher) return;
+                        field('WatchStatus').textContent = 'Checking ' + watch.folder.name + '…';
+                        await poll(watch);
+                    } catch {
+                        if (watch === watcher) stopWatch('No folder selected. Choose a folder to start.');
+                    }
+                });
+                field('WatchStop').addEventListener('click', leave);
+                field('Incoming').addEventListener('toggle', () => { if (!field('Incoming').open) leave(); });
+                const page = document.querySelector('#AudioGatewayConfigPage');
+                page.addEventListener('pagehide', leave);
+                page.addEventListener('viewhide', leave);
+
+                async function add(files, entries = []) {
+                    if (busy || !binding) return;
+                    const run = generation;
+                    busy = true;
+                    update();
+                    try {
+                        const items = entries.length ? await collect(entries) :
+                            files.map(file => ({ file, path: file.webkitRelativePath || file.name }));
+                        if (run !== generation) return;
+                        const valid = items.filter(({ file, path }) => withinLimit(file) && supported(path) &&
+                            !path.split('/').some(part => part.startsWith('.')));
+                        if (!enqueue(valid)) {
+                            notice('Selection too large. Add smaller batches of up to 250 files and 4 GiB.');
+                            return;
+                        }
+                        notice(valid.length + ' added to selection. ' +
+                            (valid.length === items.length ? '' : (items.length - valid.length) +
+                                ' skipped (hidden, unsupported, empty or over 256 MiB).'));
+                    } catch {
+                        if (run === generation) notice('Cannot read this folder. Select up to 250 files using Choose files.');
+                    } finally {
+                        if (run === generation) {
+                            busy = false;
+                            update();
+                        }
+                    }
+                }
+
+                async function processBatch(publish) {
+                    if (busy || !binding || (publish && field('Import').disabled)) return;
+                    const pending = publish ? newRows() : rows.filter(row => !row.state || row.state === 'error');
+                    if (!pending.length) return;
+                    const paths = new Set();
+                    const parents = new Map();
+                    for (const row of rows) {
+                        const full = target(row);
+                        const path = full.toLowerCase();
+                        const parts = full.split('/');
+                        if (field('Prefix').value.startsWith('/') || parts.includes('') || parts.includes('..') || parts.includes('.')) {
+                            notice('Use relative paths without empty folders, . or ..');
+                            return;
+                        }
+                        for (let i = 1; i < parts.length; i++) {
+                            const parent = parts.slice(0, i).join('/');
+                            const key = parent.toLowerCase();
+                            if (parents.has(key) && parents.get(key) !== parent) {
+                                notice('Use consistent folder capitalization for ' + parents.get(key) + ' and ' + parent + '.');
+                                return;
+                            }
+                            parents.set(key, parent);
+                        }
+                        if (!row.path || paths.has(path)) {
+                            notice('Use a distinct path for each file. Changing capitalization alone is insufficient.');
+                            return;
+                        }
+                        paths.add(path);
+                    }
+                    const run = generation;
+                    const profile = { projectionId: CloudActiveProfileId, binding };
+                    let completed = 0, queued = false;
+                    busy = true;
+                    paused = false;
+                    field('Exclusive').checked = false;
+                    field('Pause').hidden = pending.length < 2;
+                    update();
+                    for (const row of pending) {
+                        if (paused || run !== generation) break;
+                        notice((publish ? 'Importing ' : 'Reviewing ') + (completed + 1) + ' of ' + pending.length + ' · ' + row.path);
+                        const params = { ...profile, path: target(row) };
+                        try {
+                            const result = publish
+                                ? await request('import', { ...params, sha256: row.sha256, reviewId: row.reviewId, exclusiveWriter: true })
+                                : await request('review', params, row.file);
+                            if (run !== generation) {
+                                if (!publish) discard({ reviewId: read(result, 'reviewId') });
+                                return;
+                            }
+                            row.state = read(result, 'state');
+                            row.reviewId = read(result, 'reviewId');
+                            if (!publish) row.sha256 = read(result, 'sha256');
+                            const labels = {
+                                new: 'Ready to add', imported: 'Verified in cloud', duplicate: 'Already present · skipped',
+                                conflict: 'Different content · choose a new path or skip',
+                                'case-conflict': 'Capitalization conflict · match parent folders and use a distinct name'
+                            };
+                            if (!(publish ? ['imported', 'duplicate'] : ['new', 'duplicate', 'conflict', 'case-conflict']).includes(row.state) ||
+                                (row.state === 'new' && (!row.reviewId || !/^[a-f0-9]{64}$/i.test(row.sha256)))) {
+                                throw new Error('unexpected-response');
+                            }
+                            if (row.state !== 'new') discard(row);
+                            row.info.textContent = [labels[row.state], read(result, 'previousPath'),
+                                read(result, 'artist'), read(result, 'album'), read(result, 'title'), bytes(row.file.size)]
+                                .filter(Boolean).join(' · ');
+                            queued ||= read(result, 'refreshQueued') === true;
+                        } catch (error) {
+                            if (run !== generation) return;
+                            discard(row);
+                            row.state = 'error';
+                            row.info.textContent = messages.get(error.message) || 'Could not verify this file. Check the connection and review again.';
+                            if (publish) break;
+                        }
+                        completed++;
+                    }
+                    if (run !== generation) return;
+                    busy = false;
+                    field('Pause').hidden = true;
+                    render();
+                    const errors = rows.filter(row => row.state === 'error').length;
+                    notice((paused ? 'Stopped. ' : '') +
+                        (publish ? rows.filter(row => row.state === 'imported').length + ' imported. ' +
+                            (queued ? 'Refresh queued. ' : 'Allow time for cloud refresh, then scan in Jellyfin. ') :
+                            newRows().length + ' ready to add. ') +
+                        (errors ? errors + ' need attention. Correct or remove those files before continuing.' :
+                            'Check the file list for skipped items.'));
+                    if (publish) await check();
+                }
+
+                for (const [name, button] of [['Files', 'Choose'], ['Folder', 'ChooseFolder']]) {
+                    const input = field(name);
+                    field(button).addEventListener('click', () => input.click());
+                    input.addEventListener('change', () => {
+                        add(Array.from(input.files));
+                        input.value = '';
+                    });
+                }
+                field('ChooseFolder').hidden = !('webkitdirectory' in field('Folder'));
+                const drop = field('Drop');
+                drop.addEventListener('dragover', event => {
+                    event.preventDefault();
+                    if (binding && !busy) drop.dataset.drag = 'true';
+                });
+                drop.addEventListener('dragleave', () => { delete drop.dataset.drag; });
+                drop.addEventListener('drop', event => {
+                    event.preventDefault();
+                    delete drop.dataset.drag;
+                    const entries = Array.from(event.dataTransfer.items || []).map(item => item.webkitGetAsEntry?.());
+                    add(Array.from(event.dataTransfer.files), entries.every(Boolean) ? entries : []);
+                });
+                panel.addEventListener('keydown', event => {
+                    if (event.key === 'Enter' && event.target.tagName === 'INPUT') event.preventDefault();
+                });
+                document.querySelector('#MusicJump').addEventListener('click', () => {
+                    const profile = document.querySelector('#CloudLibraryProfile');
+                    profile.focus({ preventScroll: true });
+                    profile.scrollIntoView({ block: 'center' });
+                    if (!binding) check();
+                });
+                field('Check').addEventListener('click', check);
+                field('Review').addEventListener('click', () => processBatch(false));
+                field('Import').addEventListener('click', () => processBatch(true));
+                field('Clear').addEventListener('click', clear);
+                field('Pause').addEventListener('click', () => { paused = true; notice('Stopping after this file…'); });
+                field('Prefix').addEventListener('input', () => rows.forEach(invalidate));
+                field('Exclusive').addEventListener('change', update);
+                return { reset };
+            })();
+
             function applyCloudProfileToForm(profile) {
+                MusicManagement.reset();
+                if (typeof MusicCatalog !== "undefined") MusicCatalog.reset();
                 clearCloudBrowserListing();
                 document.querySelector('#CloudProjectionEnabled').checked = profile.Enabled === true;
                 document.querySelector('#CloudRemotePath').value = profile.RemotePath || '';
@@ -2971,6 +3721,8 @@
                             Dashboard.processPluginConfigurationUpdateResult(result);
                             CloudPersistedProfileIds = new Set(
                                 CloudLibraryProfiles.map(function(profile) { return profile.Id; }));
+                            MusicManagement.reset();
+                            if (typeof MusicCatalog !== "undefined") MusicCatalog.reset();
                             return refreshJellyfinLiveTv();
                         })
                         .then(function() {

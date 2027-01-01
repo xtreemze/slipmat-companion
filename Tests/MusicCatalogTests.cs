@@ -1,0 +1,313 @@
+using System.Reflection;
+using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.AudioGateway.Api;
+using Jellyfin.Plugin.AudioGateway.Models;
+using Jellyfin.Plugin.AudioGateway.Services;
+using MediaBrowser.Common.Api;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
+using MediaBrowser.Controller.Library;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Jellyfin.Plugin.AudioGateway.Tests;
+
+public sealed class MusicCatalogTests : IDisposable
+{
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("music-catalog-");
+    private readonly MusicManagement _music;
+    private readonly MusicCatalog _catalog;
+    private readonly MusicTarget _target;
+    private readonly FakeLibrary _library;
+    private readonly FakeProjection _projection;
+    private Audio Track => _library.Track;
+    private MusicEntry Current => MusicCatalog.Describe(Track, _target);
+    private MusicEdit Edit => new(_target.Profile, Track.Id, Current.Revision, "  New title  ", 2, 2001);
+
+    public MusicCatalogTests()
+    {
+        _target = new MusicTarget("fixture", Guid.NewGuid(), Path.Combine(_root.FullName, "Music"),
+            "fixture:Music", new string('a', 64), Path.Combine(_root.FullName, "cache"), 1L << 30);
+        _music = new MusicManagement(new Target(_target), null!, _root.FullName, _ => throw new NotSupportedException(),
+            TimeProvider.System, NullLogger<MusicManagement>.Instance);
+        var library = DispatchProxy.Create<ILibraryManager, FakeLibrary>();
+        _library = (FakeLibrary)(object)library;
+        _library.Folder = new CollectionFolder { Id = _target.Library, Name = "Music" };
+        _library.Track = new Audio
+        {
+            Id = Guid.NewGuid(), Name = "Old title", Path = Path.Combine(_target.Mount, "A", "B", "01.flac"),
+            Artists = ["A"], Album = "B", IndexNumber = 1, ProductionYear = 1999
+        };
+        var projection = DispatchProxy.Create<ICloudLibraryProjection, FakeProjection>();
+        _projection = (FakeProjection)projection;
+        _catalog = new MusicCatalog(_music, library, projection);
+    }
+
+    [Fact]
+    public void ValidatesOnlyEditableFieldsAndPermitsClearingOptionalValues()
+    {
+        var edit = Edit;
+        MusicCatalog.Validate(edit with { Track = null, Year = null });
+        MusicCatalog.Validate(edit with { Title = new string('t', 256), Track = 9999, Year = 1 });
+        foreach (var invalid in new[]
+        {
+            edit with { Id = Guid.Empty }, edit with { Title = "  " }, edit with { Title = "a\tb" },
+            edit with { Title = new string('t', 257) }, edit with { Track = 0 }, edit with { Track = 10000 },
+            edit with { Year = -1 }, edit with { Year = 10000 }
+        })
+            Assert.Equal("invalid-edit", Assert.Throws<MusicFailure>(() => MusicCatalog.Validate(invalid)).Message);
+    }
+
+    [Fact]
+    public async Task SearchQueriesOnlyAudioInTheSelectedLibraryAndReturnsRelativePaths()
+    {
+        var result = Assert.Single(await _catalog.SearchAsync(_target.Profile, "  Old title  ", default));
+        Assert.Equal(Current, result);
+        Assert.Equal(Path.Combine("A", "B", "01.flac"), result.Path);
+        var query = Assert.IsType<InternalItemsQuery>(_library.Query);
+        Assert.Equal(_target.Library, query.ParentId);
+        Assert.Equal(BaseItemKind.Audio, Assert.Single(query.IncludeItemTypes));
+        Assert.True(query.Recursive);
+        Assert.Equal(30, query.Limit);
+        Assert.Equal("Old title", query.SearchTerm);
+    }
+
+    [Fact]
+    public async Task InvalidSearchDoesNotEnumerateTheLibrary()
+    {
+        foreach (var query in new[] { " ", " a ", new string('x', 121) })
+            Assert.Equal("invalid-query", (await Assert.ThrowsAsync<MusicFailure>(() =>
+                _catalog.SearchAsync(_target.Profile, query, default))).Message);
+        Assert.Null(_library.Query);
+    }
+
+    [Fact]
+    public async Task RejectsMissingItemsAndPathsOutsideTheSelectedMountBeforeUpdating()
+    {
+        var request = Edit;
+        await ExpectFailure(request with { Id = Guid.NewGuid() }, "outside-library");
+        foreach (var path in new[]
+        {
+            "relative.flac", _target.Mount + ".backup/song.flac", _target.Mount + "/../Elsewhere/song.flac",
+            _target.Mount, Path.Combine(_root.FullName, "music", "song.flac")
+        })
+        {
+            Track.Path = path;
+            await ExpectFailure(request, "outside-library");
+        }
+        Assert.Equal(0, _library.Updates);
+    }
+
+    [Fact]
+    public async Task RevisionBindsProfilePathIdAndEditableValuesAndRejectsStaleEdits()
+    {
+        var request = Edit;
+        Assert.Equal(request.Revision, Current.Revision);
+        Assert.NotEqual(request.Revision, MusicCatalog.Describe(Track, _target with { Binding = "different" }).Revision);
+        Track.Id = Guid.NewGuid();
+        Assert.NotEqual(request.Revision, Current.Revision);
+        Track.Id = request.Id;
+        Track.Path = Path.Combine(_target.Mount, "A", "B", "01.FLAC");
+        await ExpectFailure(request, "catalog-changed");
+        request = Edit;
+        Track.Name = "Another editor";
+        await ExpectFailure(request, "catalog-changed");
+        request = Edit;
+        Track.IndexNumber = 3;
+        await ExpectFailure(request, "catalog-changed");
+        request = Edit;
+        Track.ProductionYear = 2020;
+        await ExpectFailure(request, "catalog-changed");
+        request = Edit;
+        Track.DateLastSaved = Track.DateLastSaved.AddMinutes(1);
+        await ExpectFailure(request, "catalog-changed");
+        Assert.Equal("Another editor", Track.Name);
+        Assert.Equal(0, _library.Updates);
+    }
+
+    [Fact]
+    public async Task WillNotUpdateWhileScanningOrWhenMetadataCanBeWrittenBesideMedia()
+    {
+        _projection.Scanning = true;
+        await ExpectFailure(Edit, "catalog-busy");
+        _projection.Scanning = false;
+        _projection.Policy = _projection.Policy! with { SaveLocalMetadata = true };
+        await ExpectFailure(Edit, "catalog-busy");
+        _projection.Policy = null;
+        await ExpectFailure(Edit, "catalog-busy");
+        Assert.Equal(0, _library.Updates);
+    }
+
+    [Fact]
+    public async Task FailedPersistenceRestoresAllEditedValuesAndSuccessfulSaveChangesRevision()
+    {
+        var before = Current;
+        var request = Edit;
+        _library.FailUpdate = true;
+        await Assert.ThrowsAsync<IOException>(() => _catalog.EditAsync(request, default));
+        Assert.Equal(before, Current);
+        _library.FailUpdate = false;
+        var after = await _catalog.EditAsync(request, default);
+        Assert.Equal("New title", after.Title);
+        Assert.Equal(request.Year, after.Year);
+        Assert.Equal(request.Track, after.Track);
+        Assert.Equal(before.Path, after.Path);
+        Assert.Equal(before.Id, after.Id);
+        Assert.NotEqual(before.Revision, after.Revision);
+        await ExpectFailure(request, "catalog-changed");
+        Assert.Equal(2, _library.Updates);
+    }
+
+    [Fact]
+    public async Task EarlierFieldsCanBeReviewedAndRestoredWithCurrentRevision()
+    {
+        var original = Current;
+        await _catalog.EditAsync(Edit, default);
+        var found = Assert.Single(await _catalog.SearchAsync(_target.Profile, "New title", default));
+        var old = Assert.Single(found.Snapshots!);
+        Assert.Equal(original.Title, old.Title);
+        var restored = await _catalog.EditAsync(new MusicEdit(_target.Profile, found.Id, found.Revision,
+            old.Title, old.Track, old.Year), default);
+        Assert.Equal(original.Title, restored.Title);
+        Assert.Equal(original.Year, restored.Year);
+        Assert.Equal(original.Track, restored.Track);
+        Assert.Equal("New title", restored.Snapshots![0].Title);
+    }
+
+    [Fact]
+    public void AllMusicEndpointsRequireElevationAndReviewsLimitRawUploadSize()
+    {
+        var controller = typeof(MusicManagementController);
+        Assert.Equal(Policies.RequiresElevation, controller.GetCustomAttribute<AuthorizeAttribute>()?.Policy);
+        Assert.True(controller.GetCustomAttribute<ResponseCacheAttribute>()?.NoStore);
+        Assert.Null(controller.GetCustomAttribute<AllowAnonymousAttribute>());
+        foreach (var method in controller.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
+            Assert.Null(method.GetCustomAttribute<AllowAnonymousAttribute>());
+        var review = controller.GetMethod(nameof(MusicManagementController.Review))!;
+        var limit = Assert.IsAssignableFrom<IRequestSizeLimitMetadata>(review.GetCustomAttribute<RequestSizeLimitAttribute>());
+        Assert.Equal(256L << 20, limit.MaxRequestBodySize);
+        Assert.Equal("application/octet-stream", Assert.Single(review.GetCustomAttribute<ConsumesAttribute>()!.ContentTypes));
+    }
+
+    [Fact]
+    public async Task QueryCredentialsCannotReplaceAnExplicitSingleSessionHeader()
+    {
+        var controller = Controller();
+        var request = controller.Request;
+        request.QueryString = new QueryString("?api_key=synthetic");
+        Assert.IsType<ForbidResult>(await controller.Status(_target.Profile, default));
+        Assert.IsType<ForbidResult>(await controller.Review(_target.Profile, _target.Binding, "song.flac", default));
+        Assert.IsType<ForbidResult>(await controller.Import(_target.Profile, _target.Binding, "song.flac", "id", "hash", true, default));
+        Assert.IsType<ForbidResult>(await controller.Discard("id", default));
+        Assert.IsType<ForbidResult>(await controller.Search(_target.Profile, "song", default));
+        Assert.IsType<ForbidResult>(await controller.Edit(Edit, default));
+        request.Headers["Authorization"] = "   ";
+        Assert.IsType<ForbidResult>(await controller.Status(_target.Profile, default));
+        request.Headers["Authorization"] = new[] { "test-1", "test-2" };
+        Assert.IsType<ForbidResult>(await controller.Status(_target.Profile, default));
+        Assert.Equal(0, _library.Updates);
+        Assert.Null(_library.Query);
+    }
+
+    [Fact]
+    public async Task OversizeOrMissingLengthIsRejectedBeforeReadingAnyBody()
+    {
+        var controller = Controller();
+        controller.Request.Headers["Authorization"] = "synthetic";
+        using var stream = new MemoryStream([1, 2]);
+        controller.Request.Body = stream;
+        foreach (var size in new long?[] { null, 0, (256L << 20) + 1 })
+        {
+            controller.Request.ContentLength = size;
+            var result = await controller.Review(_target.Profile, _target.Binding, "song.flac", default);
+            var conflict = Assert.IsType<ConflictObjectResult>(result);
+            Assert.Contains("invalid-size", conflict.Value!.ToString());
+            Assert.Equal(0, stream.Position);
+        }
+    }
+
+    [Fact]
+    public async Task InternalFailuresExposeOnlyThePublicErrorCode()
+    {
+        var controller = Controller();
+        controller.Request.Headers["Authorization"] = "synthetic";
+        _library.FailUpdate = true;
+        var result = Assert.IsType<ObjectResult>(await controller.Edit(Edit, default));
+        Assert.Equal(502, result.StatusCode);
+        Assert.Equal("{\"code\":\"provider-failed\"}", System.Text.Json.JsonSerializer.Serialize(result.Value));
+        Assert.Equal(1, _library.Updates);
+        Assert.Equal("Old title", Track.Name);
+    }
+
+    private MusicManagementController Controller() => new(_music, _catalog)
+    {
+        ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+    };
+
+    private async Task ExpectFailure(MusicEdit edit, string code)
+        => Assert.Equal(code, (await Assert.ThrowsAsync<MusicFailure>(() => _catalog.EditAsync(edit, default))).Message);
+
+    private sealed class Target(MusicTarget target) : IMusicLibraryTarget
+    {
+        public Task CheckImportAsync(MusicTarget target, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<MusicTarget> ResolveAsync(string profile, CancellationToken ct)
+        {
+            Assert.Equal(target.Profile, profile);
+            return Task.FromResult(target);
+        }
+
+        public Task<T> ExclusiveAsync<T>(MusicTarget current, Func<Task<T>> write, CancellationToken ct)
+            => throw new InvalidOperationException("Catalog edits cannot publish files.");
+    }
+
+    public class FakeProjection : DispatchProxy
+    {
+        public bool Scanning { get; set; }
+        public CloudLibraryScanPolicy? Policy { get; set; } = new(false, false, false, false, false, false, false, false, false, false);
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
+        {
+            "get_IsScanRunning" => Scanning,
+            "CaptureScanPolicy" => Policy,
+            _ => throw new NotSupportedException(method?.Name)
+        };
+    }
+
+    public class FakeLibrary : DispatchProxy
+    {
+        public Audio Track { get; set; } = null!;
+        public CollectionFolder Folder { get; set; } = null!;
+        public InternalItemsQuery? Query { get; set; }
+        public int Updates { get; private set; }
+        public bool FailUpdate { get; set; }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            switch (method?.Name)
+            {
+                case "GetItemById":
+                    var id = (Guid)args![0]!;
+                    return id == Folder.Id ? Folder : id == Track.Id ? Track : null;
+                case "GetItemList":
+                    Query = (InternalItemsQuery)args![0]!;
+                    return new List<BaseItem> { Track };
+                case "UpdateItemAsync":
+                    Assert.Same(Track, args![0]);
+                    Assert.Equal(ItemUpdateType.MetadataEdit, args[2]);
+                    Updates++;
+                    return FailUpdate ? Task.FromException(new IOException("write failed")) : Task.CompletedTask;
+                default: throw new NotSupportedException(method?.Name);
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _music.Dispose();
+        _root.Delete(true);
+    }
+}

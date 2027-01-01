@@ -230,6 +230,10 @@ public sealed class LinuxCloudMountProbe : ICloudMountProbe
         string mountPath,
         string remoteSpec,
         Func<string, bool>? canEnumerate = null)
+        => InspectMountInfo(lines, mountPath, remoteSpec, canEnumerate, requireReadOnly: false);
+
+    internal static CloudMountObservation InspectMountInfo(
+        string[] lines, string mountPath, string remoteSpec, Func<string, bool>? canEnumerate, bool requireReadOnly)
     {
         var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(mountPath));
         for (var index = lines.Length - 1; index >= 0; index--)
@@ -253,6 +257,10 @@ public sealed class LinuxCloudMountProbe : ICloudMountProbe
             {
                 return new(true, false, false, "mount-foreign-filesystem");
             }
+
+            if (requireReadOnly && (left.Length < 6 || !left[5].Split(',').Contains("ro")
+                || left[5].Split(',').Contains("rw")))
+                return new(true, false, false, "mount-not-read-only");
 
             if (canEnumerate is null)
             {
