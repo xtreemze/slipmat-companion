@@ -18,6 +18,7 @@ public sealed class DashboardCacheTests
         Assert.Equal("Audio Gateway", pages[1].Name);
         Assert.Equal(pages[0].EmbeddedResourcePath, pages[1].EmbeddedResourcePath);
         Assert.Contains(pages[0].EmbeddedResourcePath, assembly.GetManifestResourceNames());
+        Assert.Contains("Jellyfin.Plugin.AudioGateway.Configuration.album-live.js", assembly.GetManifestResourceNames());
         Assert.All(pages, page => Assert.False(page.EnableInMainMenu));
     }
 }

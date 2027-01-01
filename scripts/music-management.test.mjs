@@ -347,28 +347,35 @@ test('pressing Enter in an import field never submits the outer settings form', 
     assert.equal(prevented, true);
 });
 
-test('catalog previews a prior revision and saves only explicit fields through host authorization', async () => {
+function catalogFixture(example) {
     const fields = new Map(Array.from(html.matchAll(/id="Catalog(\w+)"/g), match => [match[1], new Element()]));
     const field = name => fields.get(name);
     const editor = new Element();
     editor.querySelector = selector => field(selector.slice('#Catalog'.length));
     field('Versions').replaceChildren = function (...children) { this.children = children; };
     const calls = [];
-    const item = { id: 'example', title: 'Current', revision: 'v2', track: 2, year: null,
+    const item = example || { id: 'example', title: 'Current', revision: 'v2', track: 2, year: null,
         path: 'Artist/Test.wav', snapshots: [{ title: 'Earlier', track: 1, year: 2001, utc: '2026-01-01' }] };
     const context = vm.createContext({
         document: { querySelector: () => editor, createElement: () => Object.assign(new Element(), { style: {} }) },
         Option: class { constructor(text, value) { this.text = text; this.value = value; } },
         CloudPersistedProfileIds: new Set(['music']), CloudActiveProfileId: 'music',
         URL, location: { href: 'https://test.invalid/' },
-        ApiClient: { serverAddress: () => 'https://test.invalid', getUrl: path => '/' + path,
+        ApiClient: { serverAddress: () => 'https://test.invalid', getUrl: (path, params) => '/' + path + '?' + new URLSearchParams(params),
             setRequestHeaders: h => { h.Authorization = 'MediaBrowser synthetic'; } },
         fetch: async (url, opts) => {
-            calls.push(opts);
+            calls.push({ ...opts, query: Object.fromEntries(url.searchParams) });
             return { ok: true, json: async () => opts.method === 'GET' ? [item] : { ...item, ...JSON.parse(opts.body) } };
         }
     });
     vm.runInContext(html.slice(html.indexOf('function musicHeaders('), html.indexOf('var MusicManagement =')), context);
+    field('Kind').value = 'track';
+    context.MusicCatalog.reset();
+    return { calls, field };
+}
+
+test('catalog previews a prior revision and saves only explicit fields through host authorization', async () => {
+    const { calls, field } = catalogFixture();
     field('Query').value = 'Test';
     await field('Search').click();
     field('Results').children[0].click();
@@ -382,4 +389,113 @@ test('catalog previews a prior revision and saves only explicit fields through h
     assert.deepEqual(JSON.parse(calls[1].body), { projectionId: 'music', id: 'example', revision: 'v2',
         title: 'Earlier', track: 1, year: 2001 });
     assert.match(field('Message').textContent, /Saved to Jellyfin/);
+});
+
+test('album search and revision preview preserve the album ID and omit individual track edits', async () => {
+    const { field, calls } = catalogFixture({
+        id: 'album', title: 'Album name', album: 'Album name', artist: 'Artist', year: 2005,
+        revision: 'v3', path: 'Artist/Folder', track: null,
+        snapshots: [{ title: 'Previous name', track: null, year: 2004, utc: '2026-01-02' }]
+    });
+    field('Kind').value = 'album';
+    field('Kind').handlers.change();
+    field('Query').value = 'Album';
+    await field('Search').click();
+    assert.deepEqual(calls[0].query, { projectionId: 'music', query: 'Album', albumEdit: 'true' });
+    const result = field('Results').children[0];
+    assert.equal(result.textContent, 'Album name · Artist · 2005 · Artist/Folder');
+    result.click();
+    assert.equal(field('TrackField').hidden, true);
+    assert.equal(field('Track').disabled, true);
+    assert.equal(field('TitleLabel').textContent, 'Album title');
+    field('Versions').value = '0';
+    field('Versions').handlers.change();
+    assert.equal(field('Title').value, 'Previous name');
+    assert.equal(field('Year').value, '2004');
+    field('Track').value = '999';
+    field('Year').value = 'invalid';
+    await field('Save').click();
+    assert.equal(calls.length, 1);
+    field('Year').value = '2004';
+    await field('Save').click();
+    assert.deepEqual(JSON.parse(calls[1].body), { projectionId: 'music', id: 'album', revision: 'v3',
+        title: 'Previous name', track: null, year: 2004, albumEdit: true });
+    assert.match(field('Message').textContent, /Saved to Jellyfin/);
+});
+
+test('changing catalog type cancels stale search results and invalidates the previous selection', async () => {
+    const { field, calls } = catalogFixture();
+    field('Query').value = 'Example';
+    const pending = field('Search').click();
+    field('Kind').value = 'album';
+    field('Kind').handlers.change();
+    await pending;
+    assert.equal(field('Results').children.length, 0);
+    assert.equal(field('Query').value, 'Example');
+    await field('Search').click();
+    field('Results').children[0].click();
+    field('Kind').value = 'track';
+    field('Kind').handlers.change();
+    assert.equal(field('TrackField').hidden, false);
+    assert.equal(field('Track').disabled, false);
+    assert.equal(field('Fields').hidden, true);
+    await field('Save').click();
+    assert.equal(calls.length, 2);
+    await field('Search').click();
+    assert.deepEqual(calls[2].query, { projectionId: 'music', query: 'Example' });
+});
+
+const liveScript = await readFile(new URL('../Configuration/album-live.js', import.meta.url), 'utf8');
+
+function liveAlbum() {
+    const id = 'a'.repeat(32);
+    const item = { Id: id, Type: 'MusicAlbum', Name: 'First', RunTimeTicks: 10 };
+    const listeners = {};
+    const events = [];
+    const api = { getCurrentUserId: () => 'user', getItem: async () => ({ ...item }) };
+    const doc = { addEventListener: (key, fn) => { listeners[key] = fn; }, querySelector: () => null };
+    const page = { id: 'itemDetailPage', isConnected: true, getClientRects: () => [{}],
+        dispatchEvent(event) { events.push(event.type); listeners[event.type]({ target: page }); } };
+    const context = {
+        window: { ApiClient: api }, document: doc, location: { hash: '#/details?id=' + id }, URLSearchParams,
+        setInterval(fn) { listeners.tick = fn; return 1; }, clearInterval() { delete listeners.tick; },
+        clearTimeout, setTimeout, CustomEvent: class { constructor(type) { this.type = type; } }
+    };
+    vm.runInNewContext(liveScript, context);
+    listeners.viewshow({ target: page });
+    return { item, events, listeners, doc, page };
+}
+
+test('open albums repaint on metadata and duration changes without repeated renders', async () => {
+    const { item, events, listeners, page } = liveAlbum();
+    await new Promise(resolve => setImmediate(resolve));
+    await listeners.tick();
+    assert.deepEqual(events, []);
+    item.RunTimeTicks = 20;
+    await listeners.tick();
+    await listeners.tick();
+    assert.deepEqual(events, ['viewbeforehide', 'viewshow']);
+    item.Name = 'Edited';
+    await listeners.tick();
+    assert.equal(events.length, 4);
+    listeners.viewbeforehide({ target: page });
+    assert.equal(listeners.tick, undefined);
+});
+
+test('open albums defer updates while editing or hidden and stop on non-album navigation', async () => {
+    const { item, events, listeners, doc } = liveAlbum();
+    await new Promise(resolve => setImmediate(resolve));
+    item.ProductionYear = 2024;
+    doc.hidden = true;
+    await listeners.tick();
+    doc.hidden = false;
+    doc.querySelector = () => ({});
+    await listeners.tick();
+    assert.deepEqual(events, []);
+    doc.querySelector = () => null;
+    await listeners.tick();
+    assert.equal(events.length, 2);
+    item.Type = 'Movie';
+    await listeners.tick();
+    assert.equal(listeners.tick, undefined);
 });

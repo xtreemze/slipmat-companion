@@ -41,6 +41,15 @@ internal sealed class MusicPathIndexer(ILibraryManager library, IFileSystem file
             entry = Path.GetDirectoryName(entry)!;
         }
 
+        // A catalog edit and an import can otherwise save two different versions of the same album.
+        await MusicCatalog.WriteLock.WaitAsync(ct).ConfigureAwait(false);
+        try { return await IndexVisibleAsync(target, relativePath, parent, leaf, file, ct).ConfigureAwait(false); }
+        finally { MusicCatalog.WriteLock.Release(); }
+    }
+
+    private async Task<bool> IndexVisibleAsync(MusicTarget target, string relativePath, Folder parent, string leaf,
+        FileSystemMetadata file, CancellationToken ct)
+    {
         MusicAlbum? enclosingAlbum = null;
         Folder? albumParent = null;
         var createdAlbum = false;

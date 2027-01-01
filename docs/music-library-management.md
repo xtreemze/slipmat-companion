@@ -19,13 +19,23 @@ Open the Audio Gateway dashboard as a Jellyfin administrator. Select the saved M
 - Server staging is limited to 512 files and 4 GiB across administrators, with a 512 MiB disk reserve. Reviews expire after two hours or a restart. Clear the selection to discard temporary uploads. A folder watch is limited to 500 entries per check, 16 levels and 2,000 tracked paths per session.
 - The storage view shows server staging space and the logical length of cache files. Sparse files can occupy fewer disk blocks. Large caches can show unknown. Provider quota is separate.
 
-## Correct a track
+## Correct a track or album
 
-Open **Edit track details in Jellyfin** and search for a track. Check its displayed relative path, then edit title, track number or release year. Choose **Save to Jellyfin**. If someone changed the item or a scan is running, search again before saving.
+Open **Edit track or album details in Jellyfin**. Choose **Tracks** or **Albums** under **Edit details for**, search by name, and check the relative path. Albums support title and release year. Tracks also support track number. An album edit leaves track tags and file names alone. Choose **Save to Jellyfin**. If someone changed the item or a scan is running, search again before saving.
 
-To undo a correction, select an earlier value set, check the preview and save. Companion keeps the last ten distinct pre-save snapshots per library and track, including snapshots before an interrupted save. It does not change favorites, rename files, rewrite embedded tags or save sidecars. Jellyfin metadata refreshes can replace catalog edits.
+To undo a correction, select an earlier value set, check the preview and save. Companion keeps the last ten distinct pre-save snapshots per library and item, including snapshots before an interrupted save. It does not change favorites, rename files, rewrite embedded tags or save sidecars. Jellyfin metadata refreshes can replace catalog edits.
 
 For permanent source edits, prepare a corrected copy locally and import it under a distinct filename. The original remains in the cloud. Alternate cover images are not guaranteed to become primary artwork. Keep a separate backup of new files. A retained migration backup represents the original cutover and does not receive later additions.
+
+## Live album pages in Jellyfin Web 12.4
+
+For an operator-managed web client, back up the client’s index.html and add this optional reference inside its head. The URL assumes Jellyfin Web is served from the server’s web directory.
+
+```html
+<script defer src="../Plugins/AudioGateway/web/album-live.js"></script>
+```
+
+Open a fresh page after installation. The script checks the current album through the signed-in client on library notifications, when returning to the tab, and every 15 seconds while visible. It uses Jellyfin’s detail view to redraw changed albums. It does not scan the library, reload the browser, or change playback. A dialog or active edit can delay the redraw. Remove the reference to disable the integration. Check it after a web package upgrade, which can replace index.html. Other clients control their own refresh behavior.
 
 ## Operator requirements and recovery
 

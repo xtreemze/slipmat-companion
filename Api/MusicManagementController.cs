@@ -40,12 +40,13 @@ public sealed class MusicManagementController(MusicManagement music, MusicCatalo
     public Task<IActionResult> Discard([FromQuery] string reviewId, CancellationToken ct) =>
         Run(owner => music.DiscardAsync(owner, reviewId, ct));
 
-    /// <summary>Search indexed tracks on the selected Music projection.</summary>
+    /// <summary>Search indexed tracks or albums on the selected Music projection.</summary>
     [HttpGet("catalog")]
-    public Task<IActionResult> Search([FromQuery] string projectionId, [FromQuery] string query, CancellationToken ct) =>
-        Run(_ => catalog.SearchAsync(projectionId, query, ct));
+    public Task<IActionResult> Search([FromQuery] string projectionId, [FromQuery] string query,
+        CancellationToken ct, [FromQuery] bool albumEdit = false) =>
+        Run(_ => catalog.SearchAsync(projectionId, query, ct, albumEdit));
 
-    /// <summary>Update editable Jellyfin fields if the track revision still matches.</summary>
+    /// <summary>Update editable Jellyfin fields if the track or album revision still matches.</summary>
     [HttpPost("catalog")]
     public Task<IActionResult> Edit([FromBody] MusicEdit edit, CancellationToken ct) =>
         Run(_ => catalog.EditAsync(edit, ct));
